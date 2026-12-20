@@ -1,0 +1,134 @@
+{
+  "revision": 0,
+  "me": {
+    "id": 0,
+    "name": "Efe Altay",
+    "mood": "Biraz müzik, biraz kod…",
+    "status": "online",
+    "pic": 0,
+    "favorite": false
+  },
+  "people": [
+    {
+      "id": 1,
+      "name": "Duru Yılmaz",
+      "mood": "♫ Yüzyüzeyken Konuşuruz – Ne Farkeder",
+      "status": "online",
+      "pic": 1,
+      "favorite": true
+    },
+    {
+      "id": 2,
+      "name": "Mert Kaya",
+      "mood": "Kahve molası ☕",
+      "status": "online",
+      "pic": 2,
+      "favorite": true
+    },
+    {
+      "id": 3,
+      "name": "Selin Aras",
+      "mood": "Birazdan dönerim",
+      "status": "away",
+      "pic": 3,
+      "favorite": false
+    },
+    {
+      "id": 4,
+      "name": "Can Demir",
+      "mood": "Toplantıdayım",
+      "status": "busy",
+      "pic": 4,
+      "favorite": false
+    },
+    {
+      "id": 5,
+      "name": "Deniz Aksoy",
+      "mood": "Bugün hava çok güzel!",
+      "status": "online",
+      "pic": 5,
+      "favorite": false
+    },
+    {
+      "id": 6,
+      "name": "İpek Yıldız",
+      "mood": "Yeni bir başlangıç ✨",
+      "status": "online",
+      "pic": 6,
+      "favorite": false
+    },
+    {
+      "id": 7,
+      "name": "Arda Çelik",
+      "mood": "Çevrimdışı",
+      "status": "offline",
+      "pic": 7,
+      "favorite": false
+    },
+    {
+      "id": 8,
+      "name": "Melis Aydın",
+      "mood": "Çevrimdışı",
+      "status": "offline",
+      "pic": 8,
+      "favorite": false
+    }
+  ],
+  "messages": [
+    {
+      "peer": 1,
+      "mine": false,
+      "text": "Selam Efe! Nasılsın? 😊",
+      "time": "20:41"
+    },
+    {
+      "peer": 1,
+      "mine": true,
+      "text": "İyiyim, sen nasılsın? Uzun zaman oldu!",
+      "time": "20:42"
+    },
+    {
+      "peer": 1,
+      "mine": false,
+      "text": "Çok iyi! Eski günleri hatırladım birden 😄",
+      "time": "20:43"
+    },
+    {
+      "peer": 1,
+      "mine": true,
+      "text": "O zaman bir titreşim şart! 😉",
+      "time": "20:43"
+    },
+    { "peer": 1, "mine": true, "text": "", "nudge": true, "time": "20:43" },
+    {
+      "peer": 1,
+      "mine": false,
+      "text": "Hahaha! Bunu özlemişim ya 😂",
+      "time": "20:44"
+    },
+    {
+      "peer": 2,
+      "mine": false,
+      "text": "Akşam bir kahve içelim mi?",
+      "time": "19:15"
+    },
+    {
+      "peer": 3,
+      "mine": false,
+      "text": "Birazdan dönerim, sonra konuşalım.",
+      "time": "18:23"
+    },
+    {
+      "peer": 4,
+      "mine": true,
+      "text": "Müsait olunca haber verir misin?",
+      "time": "17:09"
+    }
+  ],
+  "settings": {
+    "motion": true,
+    "timestamps": true,
+    "enter": true,
+    "theme": "ocean"
+  }
+}

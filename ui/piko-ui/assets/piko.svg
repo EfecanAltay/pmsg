@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#d9ff9a"/><stop offset=".5" stop-color="#83cf39"/><stop offset="1" stop-color="#42a123"/></linearGradient><linearGradient id="b" x2="0" y2="1"><stop stop-color="#9deaff"/><stop offset=".5" stop-color="#36afe7"/><stop offset="1" stop-color="#0873bd"/></linearGradient></defs>
+<path d="M23 22Q23 5 43 5T62 22Q62 32 56 36L59 46 45 40Q23 40 23 22Z" fill="url(#g)" stroke="#508e2b" stroke-width="1.5"/>
+<path d="M2 32Q2 13 24 13T47 32Q47 51 24 51L8 60 11 48Q2 43 2 32Z" fill="url(#b)" stroke="#146da4" stroke-width="1.6"/>
+<ellipse cx="24" cy="23" rx="16" ry="6" fill="white" opacity=".4"/><g fill="white"><circle cx="15" cy="33" r="3"/><circle cx="24" cy="33" r="3"/><circle cx="33" cy="33" r="3"/></g></svg>

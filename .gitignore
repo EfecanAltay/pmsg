@@ -1,0 +1,10 @@
+/target/
+/apps/desktop/gen/
+node_modules/
+/ui/app/dist/
+.DS_Store
+Thumbs.db
+*.log
+*.zip
+*.exe
+*.dll

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/pmsg-core", "apps/desktop"]
+default-members = ["apps/desktop"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+strip = true
+opt-level = "s"
