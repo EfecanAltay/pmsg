@@ -42,6 +42,9 @@ body {
       transparent 93%
     );
 }
+.preview #workspace.auth-only {
+  grid-template-columns: minmax(294px, 345px);
+}
 .preview p-window {
   height: min(692px, 100dvh - 50px);
 }
@@ -72,7 +75,10 @@ body {
     display: flex;
     padding: 8px;
   }
-  .preview p-window {
+  .preview #workspace.auth-only {
+  grid-template-columns: minmax(294px, 345px);
+}
+.preview p-window {
     height: calc(100dvh - 16px) !important;
   }
   .preview #workspace:not(.talking) #chat,

@@ -18,10 +18,9 @@ export {
 export { Textarea, type TextareaProps } from './primitives/Textarea';
 export {
   AvatarPicker,
-  PersonInfo,
   type AvatarPickerProps,
-  type PersonInfoProps,
-} from './primitives/Fields';
+} from './primitives/AvatarPicker';
+export { Spinner, type SpinnerProps } from './primitives/Spinner';
 
 // Base
 export { Icon, type IconProps } from './base/Icon';
@@ -46,42 +45,3 @@ export {
   type OverlayHandle,
   type OverlayProps,
 } from './layout/Overlay';
-
-// People
-export { Profile, type ProfileProps } from './people/Profile';
-export {
-  Contact,
-  ContactGroup,
-  ContactList,
-  Roster,
-  type ContactProps,
-  type ContactGroupProps,
-  type ContactListProps,
-  type RosterProps,
-} from './people/Contacts';
-
-// Chat
-export {
-  ChatHeader,
-  ProfileCard,
-  ChatRail,
-  type ChatHeaderProps,
-  type ProfileCardProps,
-  type ChatRailProps,
-} from './chat/Header';
-export {
-  MessageItem,
-  Transcript,
-  type MessageItemProps,
-  type TranscriptProps,
-} from './chat/Messages';
-export {
-  Toolbar,
-  Composer,
-  type ToolbarProps,
-  type ComposerProps,
-} from './chat/Composer';
-export {
-  Conversation,
-  type ConversationProps,
-} from './chat/Conversation';

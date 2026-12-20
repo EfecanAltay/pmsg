@@ -29,44 +29,6 @@ export type IconName =
   | 'star'
   | 'face';
 
-export interface Person {
-  id: number;
-  name: string;
-  mood: string;
-  status: Presence;
-  pic: number;
-  favorite: boolean;
-}
-
-export interface Message {
-  peer: number;
-  mine: boolean;
-  text: string;
-  time: string;
-  nudge?: boolean;
-  style?: MessageStyle;
-}
-
-export interface Settings {
-  timestamps: boolean;
-  motion: boolean;
-  enter: boolean;
-  theme: Theme;
-}
-
-export interface Draft {
-  text: string;
-  style: MessageStyle;
-}
-
-export interface ListFilter {
-  folded: ReadonlySet<string>;
-  query: string;
-  selected: number | null;
-  sort: boolean;
-  online: boolean;
-}
-
 export interface MenuItem {
   label: string;
   onSelect: () => void;

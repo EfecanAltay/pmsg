@@ -1,10 +1,40 @@
+# Rust / Tauri build artifacts
 /target/
 /apps/desktop/gen/
-node_modules/
-/ui/app/dist/
-.DS_Store
-Thumbs.db
-*.log
-*.zip
 *.exe
 *.dll
+*.pdb
+*.msi
+*.zip
+
+# Node / Vite / TypeScript build artifacts
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment & security / secret files
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.secret
+secrets/
+
+# Local databases & logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,7 +1,6 @@
 import { forwardRef } from 'react';
-import { Button } from '../primitives/Button';
-import { Textarea } from '../primitives/Textarea';
-import type { Draft, Settings } from '../types';
+import { Button, Textarea } from '@pmsg/piko-ui';
+import type { Draft, Settings } from '../../types';
 
 export interface ToolbarProps {
   onEmoji: (anchor: HTMLButtonElement) => void;

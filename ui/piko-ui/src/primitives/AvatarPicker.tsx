@@ -1,6 +1,4 @@
 import { Avatar } from '../base/Avatar';
-import { statusLabel } from '../types';
-import type { Person } from '../types';
 
 export interface AvatarPickerProps {
   name?: string;
@@ -30,21 +28,6 @@ export function AvatarPicker({
           <Avatar pic={pic} />
         </label>
       ))}
-    </div>
-  );
-}
-
-export interface PersonInfoProps {
-  person: Person;
-}
-
-export function PersonInfo({ person }: PersonInfoProps) {
-  return (
-    <div className="person-info">
-      <Avatar pic={person.pic} status={person.status} />
-      <strong>{person.name}</strong>
-      <span>{statusLabel[person.status]}</span>
-      <span>{person.mood}</span>
     </div>
   );
 }

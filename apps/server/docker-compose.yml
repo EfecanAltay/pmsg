@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pmsg-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pmsg
+      POSTGRES_PASSWORD: pmsg
+      POSTGRES_DB: pmsg
+    ports:
+      - "5432:5432"
+    volumes:
+      - pmsg_pgdata:/var/lib/postgresql/data
+
+volumes:
+  pmsg_pgdata:

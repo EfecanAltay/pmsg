@@ -1,8 +1,11 @@
-import { Avatar, PresenceOrb } from '../base/Avatar';
-import { Icon } from '../base/Icon';
-import { Button } from '../primitives/Button';
-import { statusLabel } from '../types';
-import type { Person } from '../types';
+import {
+  Avatar,
+  Button,
+  Icon,
+  PresenceOrb,
+  statusLabel,
+} from '@pmsg/piko-ui';
+import type { Person } from '../../types';
 
 export interface ProfileProps {
   me: Person;

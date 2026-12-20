@@ -1,9 +1,6 @@
-import { Avatar, PresenceOrb } from '../base/Avatar';
-import { Button } from '../primitives/Button';
-import { statusLabel } from '../types';
-import type { Person } from '../types';
-
-const pikoLogoUrl = new URL('../../assets/piko.svg', import.meta.url).href;
+import { Avatar, Button, PresenceOrb, statusLabel } from '@pmsg/piko-ui';
+import pikoLogoUrl from '@pmsg/piko-ui/assets/piko.svg';
+import type { Person } from '../../types';
 
 export interface ChatHeaderProps {
   person: Person;

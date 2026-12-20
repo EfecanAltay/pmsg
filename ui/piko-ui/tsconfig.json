@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "typeRoots": ["../app/node_modules/@types"],
+    "paths": {
+      "react": ["../app/node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["../app/node_modules/@types/react/jsx-runtime.d.ts"],
+      "react/jsx-dev-runtime": ["../app/node_modules/@types/react/jsx-dev-runtime.d.ts"],
+      "react-dom": ["../app/node_modules/@types/react-dom/index.d.ts"]
+    }
+  },
+  "include": ["src"]
+}

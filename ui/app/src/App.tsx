@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Button,
-  Conversation,
-  Overlay,
-  PikoWindow,
-  Roster,
-  statusLabel,
-} from '@pmsg/piko-ui';
+import { Button, Overlay, PikoWindow, statusLabel } from '@pmsg/piko-ui';
 import type {
-  Draft,
-  ListFilter,
   MessageStyle,
   ModalConfig,
   OverlayHandle,
   Presence,
   WindowControlKey,
 } from '@pmsg/piko-ui';
+import {
+  LoginScreen,
+  type LoginCredentials,
+} from './screens/auth/LoginScreen';
+import { Conversation } from './screens/chat/Conversation';
+import { Roster } from './screens/roster/Contacts';
 import {
   dispatch,
   listen,
@@ -33,7 +30,7 @@ import {
   createSettingsModal,
   useFilePicker,
 } from './forms';
-import type { Action, Session } from './types';
+import type { Action, Draft, ListFilter, Session } from './types';
 
 const EMOJIS = [
   '😊',
@@ -67,6 +64,44 @@ const TEXT_STYLES: Record<MessageStyle, string> = {
 };
 
 const EMPTY_DRAFT: Draft = { text: '', style: 'normal' };
+const LOGIN_STORAGE_KEY = 'pmsg.login';
+
+function loadSavedLogin(): Partial<LoginCredentials> | undefined {
+  try {
+    const raw = localStorage.getItem(LOGIN_STORAGE_KEY);
+    if (!raw) return undefined;
+    return JSON.parse(raw) as Partial<LoginCredentials>;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveLoginPrefs(creds: LoginCredentials): void {
+  try {
+    if (!creds.rememberMe) {
+      localStorage.removeItem(LOGIN_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(
+      LOGIN_STORAGE_KEY,
+      JSON.stringify({
+        identity: creds.identity,
+        password: creds.rememberPassword ? creds.password : '',
+        status: creds.status,
+        rememberMe: creds.rememberMe,
+        rememberPassword: creds.rememberPassword,
+        autoSignIn: creds.autoSignIn,
+      }),
+    );
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+
+function displayNameFromIdentity(identity: string): string {
+  const base = identity.includes('@') ? identity.split('@')[0] : identity;
+  return base.trim().slice(0, 40);
+}
 
 function clock(): string {
   return new Date().toLocaleTimeString('tr-TR', {
@@ -76,6 +111,16 @@ function clock(): string {
 }
 
 export function App() {
+  const [savedLogin, setSavedLogin] = useState<
+    Partial<LoginCredentials> | undefined
+  >(() => loadSavedLogin());
+  const [signedIn, setSignedIn] = useState<boolean>(
+    () =>
+      peerId !== null ||
+      Boolean(
+        savedLogin?.autoSignIn && savedLogin?.identity && savedLogin?.password,
+      ),
+  );
   const [session, setSession] = useState<Session | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalConfig | null>(null);
@@ -311,21 +356,93 @@ export function App() {
   const handleStatusMenu = useCallback(
     (anchor: HTMLButtonElement) => {
       if (!session) return;
-      overlayRef.current?.openMenu(
-        anchor,
-        (Object.entries(statusLabel) as [Presence, string][]).map(
+      overlayRef.current?.openMenu(anchor, [
+        ...(Object.entries(statusLabel) as [Presence, string][]).map(
           ([status, label]) => ({
             label,
-            icon: session.me.status === status ? 'star' : null,
+            icon: session.me.status === status ? ('star' as const) : null,
             onSelect: () => {
               change({ type: 'status', status }).catch(report);
             },
           }),
         ),
-      );
+        {
+          label: 'Oturumu kapat',
+          icon: 'close',
+          onSelect: () => {
+            const current = loadSavedLogin();
+            if (current?.autoSignIn) {
+              const updated = { ...current, autoSignIn: false };
+              try {
+                localStorage.setItem(
+                  LOGIN_STORAGE_KEY,
+                  JSON.stringify(updated),
+                );
+              } catch {
+                // Ignore storage errors.
+              }
+              setSavedLogin(updated);
+            }
+            setSignedIn(false);
+          },
+        },
+      ]);
     },
     [change, report, session],
   );
+
+  const handleLoginStatusMenu = useCallback(
+    (
+      anchor: HTMLButtonElement,
+      currentStatus: Presence,
+      onSelect: (status: Presence) => void,
+    ) => {
+      overlayRef.current?.openMenu(
+        anchor,
+        (Object.entries(statusLabel) as [Presence, string][]).map(
+          ([status, label]) => ({
+            label,
+            icon: currentStatus === status ? ('star' as const) : null,
+            onSelect: () => onSelect(status),
+          }),
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleSignIn = useCallback(
+    async (creds: LoginCredentials) => {
+      saveLoginPrefs(creds);
+      setSavedLogin(creds.rememberMe ? creds : undefined);
+      const current = sessionRef.current;
+      if (current) {
+        const nextName = displayNameFromIdentity(creds.identity);
+        if (nextName && nextName !== current.me.name) {
+          await change({
+            type: 'profile',
+            name: nextName,
+            mood: current.me.mood,
+            pic: current.me.pic,
+          });
+        }
+        if (creds.status !== current.me.status) {
+          await change({ type: 'status', status: creds.status });
+        }
+      }
+      setSignedIn(true);
+    },
+    [change],
+  );
+
+  const handleLoginLink = useCallback((action: 'forgot' | 'status' | 'register') => {
+    const messages = {
+      forgot: 'Yerel demo modunda şifre sıfırlama gerekmez; herhangi bir şifreyle giriş yapabilirsiniz.',
+      status: 'Yerel oturum hizmeti çevrimiçi.',
+      register: 'Yerel demo modunda yeni hesap oluşturmadan doğrudan giriş yapabilirsiniz.',
+    };
+    overlayRef.current?.notice(messages[action]);
+  }, []);
 
   const handleListMenu = useCallback((anchor: HTMLButtonElement) => {
     overlayRef.current?.openMenu(anchor, [
@@ -444,15 +561,38 @@ export function App() {
     );
   }, [change]);
 
+  const showLogin = !signedIn && !peerId;
+  const workspaceClass = [
+    talking ? 'talking' : '',
+    showLogin ? 'auth-only' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <>
       <main
         id="workspace"
         ref={workspaceRef}
-        className={talking ? 'talking' : undefined}
+        className={workspaceClass || undefined}
       >
         {bootError ? (
           bootError
+        ) : showLogin ? (
+          <PikoWindow
+            id="login"
+            title="Piko Messanger"
+            hidden={rosterHidden}
+            maximized={rosterMax}
+            onControl={(key) => handleWindowControl('roster', key)}
+          >
+            <LoginScreen
+              initialValues={savedLogin}
+              onSignIn={handleSignIn}
+              onStatusMenu={handleLoginStatusMenu}
+              onLinkClick={handleLoginLink}
+            />
+          </PikoWindow>
         ) : (
           <>
             {showRoster && session && (

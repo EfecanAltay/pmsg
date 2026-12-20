@@ -1,10 +1,7 @@
-import { Avatar } from '../base/Avatar';
-import { Icon } from '../base/Icon';
-import { Search } from '../layout/Window';
-import { Button } from '../primitives/Button';
+import { Avatar, Button, Icon, Search, lower } from '@pmsg/piko-ui';
 import { Profile } from './Profile';
-import { lower } from '../types';
-import type { ListFilter, Person } from '../types';
+import type { ListFilter, Person } from '../../types';
+import './people.css';
 
 export interface ContactProps {
   person: Person;

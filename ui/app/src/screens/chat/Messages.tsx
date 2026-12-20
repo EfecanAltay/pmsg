@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Icon } from '../base/Icon';
-import { lower } from '../types';
-import type { Message, Person, Settings } from '../types';
+import { Icon, lower } from '@pmsg/piko-ui';
+import type { Message, Person, Settings } from '../../types';
 
 export interface MessageItemProps {
   message: Message;

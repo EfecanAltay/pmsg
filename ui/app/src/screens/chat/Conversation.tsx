@@ -1,12 +1,10 @@
 import { forwardRef } from 'react';
-import { Icon } from '../base/Icon';
-import { Search } from '../layout/Window';
-import { Button } from '../primitives/Button';
+import { Button, Icon, Search, statusLabel } from '@pmsg/piko-ui';
 import { Composer } from './Composer';
 import { ChatHeader, ChatRail } from './Header';
 import { Transcript } from './Messages';
-import { statusLabel } from '../types';
-import type { Draft, Message, Person, Settings } from '../types';
+import type { Draft, Message, Person, Settings } from '../../types';
+import './chat.css';
 
 export interface ConversationProps {
   me: Person;

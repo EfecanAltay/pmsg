@@ -1,19 +1,14 @@
 import { useRef } from 'react';
 import {
+  Avatar,
   AvatarPicker,
   Checkbox,
   Input,
-  PersonInfo,
   Select,
+  statusLabel,
 } from '@pmsg/piko-ui';
-import type {
-  ModalConfig,
-  Person,
-  SelectOption,
-  Settings,
-  Theme,
-} from '@pmsg/piko-ui';
-import type { Action } from './types';
+import type { ModalConfig, SelectOption, Theme } from '@pmsg/piko-ui';
+import type { Action, Person, Settings } from './types';
 
 type ChangeFn = (action: Action) => Promise<void>;
 
@@ -181,7 +176,14 @@ export function createPersonInfoModal(person: Person): ModalConfig {
   return {
     title: 'Kişi bilgileri',
     submitLabel: 'Tamam',
-    content: <PersonInfo person={person} />,
+    content: (
+      <div className="person-info">
+        <Avatar pic={person.pic} status={person.status} />
+        <strong>{person.name}</strong>
+        <span>{statusLabel[person.status]}</span>
+        <span>{person.mood}</span>
+      </div>
+    ),
     onSubmit: () => {},
   };
 }

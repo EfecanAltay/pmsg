@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pmsg-core", "apps/desktop"]
+members = ["crates/pmsg-core", "apps/desktop", "apps/server"]
 default-members = ["apps/desktop"]
 
 [workspace.package]
