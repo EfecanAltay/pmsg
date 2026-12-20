@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cargoPath = path.join(root, 'Cargo.toml');
 const tauriConfPath = path.join(root, 'apps', 'desktop', 'tauri.conf.json');
+const setupTauriConfPath = path.join(root, 'apps', 'server-setup', 'tauri.conf.json');
 const appPkgPath = path.join(root, 'ui', 'app', 'package.json');
 const uiPkgPath = path.join(root, 'ui', 'piko-ui', 'package.json');
 const versionTsPath = path.join(root, 'ui', 'app', 'src', 'version.ts');
@@ -67,8 +68,9 @@ function main() {
   );
   fs.writeFileSync(cargoPath, updatedCargo, 'utf8');
 
-  // 2. apps/desktop/tauri.conf.json
+  // 2. apps/desktop/tauri.conf.json & apps/server-setup/tauri.conf.json
   updateJsonVersion(tauriConfPath, next);
+  updateJsonVersion(setupTauriConfPath, next);
 
   // 3. ui/app/package.json & ui/piko-ui/package.json
   updateJsonVersion(appPkgPath, next);

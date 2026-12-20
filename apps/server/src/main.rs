@@ -1,14 +1,17 @@
 mod config;
 mod error;
 mod modules;
-mod setup;
 mod state;
+mod win_service;
 
 use std::time::Duration;
 
-use axum::http::{header, HeaderValue, Method};
+use axum::{
+    http::{header, HeaderValue, Method},
+    response::Html,
+};
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::oneshot};
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     trace::TraceLayer,
@@ -17,7 +20,13 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{config::Config, state::AppState};
 
-async fn try_boot_configured() -> Result<(Config, PgPool), String> {
+const STATUS_HTML: &str = include_str!("status.html");
+
+pub async fn active_status_page() -> Html<&'static str> {
+    Html(STATUS_HTML)
+}
+
+async fn boot_configured() -> Result<(Config, PgPool), String> {
     let config = Config::from_env()?;
     let db = PgPoolOptions::new()
         .max_connections(20)
@@ -34,29 +43,15 @@ async fn try_boot_configured() -> Result<(Config, PgPool), String> {
     Ok((config, db))
 }
 
-#[tokio::main]
-async fn main() {
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "pmsg_server=debug,tower_http=info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
-    let (config, db) = match try_boot_configured().await {
+async fn serve_with_shutdown(shutdown_rx: Option<oneshot::Receiver<()>>) {
+    let (config, db) = match boot_configured().await {
         Ok(ready) => ready,
         Err(reason) => {
-            tracing::warn!(reason = %reason, "Yapılandırma veya veritabanı hazır değil; kurulum ekranı açılıyor");
-            let setup_addr =
-                std::env::var("SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
-            match setup::run_setup_wizard(&setup_addr).await {
-                Some(ready) => ready,
-                None => {
-                    tracing::info!("Kurulum tamamlanmadan çıkıldı.");
-                    return;
-                }
-            }
+            tracing::error!(
+                reason = %reason,
+                "Sunucu yapılandırılmamış veya veritabanına ulaşılamıyor. Kurulum için pmsg-server-setup uygulamasını çalıştırın."
+            );
+            return;
         }
     };
 
@@ -103,19 +98,74 @@ async fn main() {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let listener = TcpListener::bind(&addr).await.unwrap_or_else(|err| {
-        tracing::error!(addr = %addr, error = %err, "Port dinlenemedi");
-        std::process::exit(1);
-    });
+    let listener = match TcpListener::bind(&addr).await {
+        Ok(l) => l,
+        Err(err) => {
+            tracing::error!(addr = %addr, error = %err, "Port dinlenemedi");
+            return;
+        }
+    };
 
     tracing::info!(addr = %addr, "pmsg-server başlatıldı");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+    let graceful = async move {
+        match shutdown_rx {
+            Some(rx) => {
+                let _ = rx.await;
+            }
+            None => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+        tracing::info!("Kapatma sinyali alındı, sunucu durduruluyor...");
+    };
+
+    if let Err(err) = axum::serve(listener, app)
+        .with_graceful_shutdown(graceful)
         .await
-        .unwrap_or_else(|err| tracing::error!(error = %err, "Sunucu hatası"));
+    {
+        tracing::error!(error = %err, "Sunucu hatası");
+    }
 }
 
-async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("Kapatma sinyali alındı, sunucu durduruluyor...");
+fn run_runtime(shutdown_rx: Option<oneshot::Receiver<()>>) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Tokio runtime oluşturulamadı");
+    rt.block_on(serve_with_shutdown(shutdown_rx));
+}
+
+#[cfg(windows)]
+fn run_service_runtime(shutdown_rx: oneshot::Receiver<()>) {
+    run_runtime(Some(shutdown_rx));
+}
+
+fn main() {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "pmsg_server=debug,tower_http=info".into()),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    let is_service = std::env::args().any(|a| a == "--service");
+
+    #[cfg(windows)]
+    if is_service {
+        if let Err(err) = win_service::imp::run_as_windows_service(run_service_runtime) {
+            tracing::error!("{err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    #[cfg(not(windows))]
+    if is_service {
+        tracing::warn!(
+            "--service yalnızca Windows üzerinde desteklenir; konsol modunda başlatılıyor."
+        );
+    }
+
+    run_runtime(None);
 }

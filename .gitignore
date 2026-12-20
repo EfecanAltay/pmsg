@@ -1,6 +1,7 @@
 # Rust / Tauri build artifacts
 /target/
 /apps/desktop/gen/
+/apps/server-setup/gen/
 *.exe
 *.dll
 *.pdb

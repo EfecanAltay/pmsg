@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Piko Messanger · Sunucu Kurulumu</title>
+    <style>
+      :root {
+        --ink: #204564;
+        --accent: #087eb5;
+        --sub: #628398;
+        --pale: #e8f6ff;
+        --line: #a5cada;
+        --shell: #a7d9ee;
+        --hero: #83d4f6;
+        --font: 'Segoe UI', Tahoma, Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100dvh;
+        overflow: hidden;
+        font: 13px var(--font);
+        color: var(--ink);
+        display: flex;
+        flex-direction: column;
+        border: 1px solid #4786a6;
+        background: linear-gradient(135deg, #f5ffffdd, var(--shell) 68%, #daf5ff);
+        padding: 0 6px 6px;
+      }
+      .titlebar {
+        height: 34px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-left: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        user-select: none;
+        text-shadow: 0 1px 3px white;
+      }
+      .controls {
+        margin-left: auto;
+        display: flex;
+        align-self: flex-start;
+        border-radius: 0 0 6px 6px;
+        overflow: hidden;
+      }
+      .controls button {
+        width: 34px;
+        height: 23px;
+        padding: 0;
+        border: 1px solid #6597b4;
+        border-top: 0;
+        border-radius: 0;
+        background: linear-gradient(#effaffb0, #afdaefcc 52%, #8cc0dc 53%, #b8e6f5);
+        color: #174f72;
+        font-weight: 700;
+      }
+      .controls button.close {
+        width: 42px;
+        border-color: #a55548;
+        background: linear-gradient(#ffb6a2, #ec8065 49%, #ce482e 51%, #ea7861);
+        color: white;
+      }
+      .surface {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        overflow: hidden;
+        background: white;
+      }
+      .hero {
+        padding: 14px 16px;
+        background: linear-gradient(150deg, #f5ffff, var(--pale) 45%, var(--hero));
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex: none;
+      }
+      .hero h1 {
+        margin: 0 0 2px;
+        font-size: 16.5px;
+      }
+      .hero p {
+        margin: 0;
+        font-size: 12px;
+        color: var(--sub);
+      }
+      .svc-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 99px;
+        background: white;
+        border: 1px solid var(--line);
+        font-size: 11.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .orb {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #8d9aa6;
+      }
+      .orb.running {
+        background: #4cb82a;
+        box-shadow: 0 0 0 2px #d9f6cf;
+      }
+      .orb.stopped {
+        background: #e59318;
+      }
+      .svc-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 16px;
+        background: #f5fbff;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        flex: none;
+      }
+      .svc-actions {
+        display: flex;
+        gap: 6px;
+      }
+      .tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        padding: 8px 16px;
+        background: linear-gradient(#fcfeff, var(--pale));
+        border-bottom: 1px solid var(--line);
+        flex: none;
+      }
+      .tabs button {
+        padding: 6px 10px;
+        border: 1px solid transparent;
+        background: none;
+        color: var(--sub);
+        font-weight: 500;
+      }
+      .tabs button.active {
+        background: white;
+        border-color: var(--line);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .content {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px 16px;
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .panel[hidden] {
+        display: none;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 100px;
+        gap: 10px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      label.check {
+        flex-direction: row;
+        align-items: center;
+        gap: 7px;
+        cursor: pointer;
+        font-weight: 400;
+      }
+      label.check input {
+        width: auto;
+        height: auto;
+        margin: 0;
+        cursor: pointer;
+        accent-color: var(--accent);
+      }
+      input,
+      select {
+        height: 30px;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        font: inherit;
+        color: var(--ink);
+        background: white;
+      }
+      .secret-row {
+        display: flex;
+        gap: 6px;
+      }
+      .secret-row input {
+        flex: 1;
+        font-family: Consolas, monospace;
+        font-size: 11px;
+      }
+      .section {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: var(--accent);
+        border-bottom: 1px solid #e4f0f7;
+        padding-bottom: 3px;
+        margin-top: 2px;
+      }
+      .status {
+        margin: 0 16px 10px;
+        padding: 8px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        line-height: 1.4;
+        display: none;
+        flex: none;
+      }
+      .status.show {
+        display: block;
+      }
+      .status.ok {
+        background: #eaf8ef;
+        border: 1px solid #8fd1a6;
+        color: #1e6237;
+      }
+      .status.err {
+        background: #fff0f0;
+        border: 1px solid #e7a5a5;
+        color: #9e2121;
+      }
+      .status.info {
+        background: var(--pale);
+        border: 1px solid var(--line);
+      }
+      .danger-box {
+        padding: 12px;
+        border-radius: 6px;
+        border: 1px solid #e7b5b5;
+        background: #fff7f7;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid #e4f0f7;
+      }
+      button {
+        cursor: pointer;
+        border-radius: 6px;
+        font: inherit;
+        font-size: 12px;
+        padding: 6px 12px;
+        border: 1px solid var(--line);
+        background: linear-gradient(white, var(--pale));
+        color: var(--ink);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      button.primary {
+        color: white;
+        font-weight: 600;
+        border-color: #1081b7;
+        background: linear-gradient(
+          #62c5f3,
+          #38a9df 46%,
+          #168ecb 49%,
+          #1599d4 83%,
+          #48b6e7
+        );
+      }
+      button.danger {
+        color: white;
+        font-weight: 600;
+        border-color: #a53c2e;
+        background: linear-gradient(#f48b78, #d94c38 50%, #c13926);
+      }
+      .exe-path {
+        font-size: 11px;
+        color: var(--sub);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .log-box {
+        flex: none;
+        border-top: 1px solid var(--line);
+        background: #0f2233;
+        color: #d6eaf8;
+        display: flex;
+        flex-direction: column;
+      }
+      .log-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 10px;
+        background: #163047;
+        font-size: 11px;
+        font-weight: 600;
+        color: #9dd4f5;
+      }
+      .log-head button {
+        padding: 1px 7px;
+        font-size: 10.5px;
+        background: transparent;
+        border-color: #365c7d;
+        color: #cbe7f8;
+      }
+      .log-lines {
+        height: 112px;
+        overflow-y: auto;
+        padding: 6px 10px;
+        font: 11.5px/1.45 Consolas, monospace;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .log-line {
+        word-break: break-word;
+      }
+      .log-line .t {
+        color: #7ca3c0;
+        margin-right: 6px;
+      }
+      .log-line.ok {
+        color: #8ee59b;
+      }
+      .log-line.err {
+        color: #ff9c9c;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="titlebar" id="titlebar">
+      <span>Piko Messanger · Sunucu Kurulum &amp; Windows Servis Yöneticisi</span>
+      <div class="controls">
+        <button type="button" id="win-min" title="Küçült">—</button>
+        <button type="button" id="win-close" class="close" title="Kapat">×</button>
+      </div>
+    </div>
+
+    <div class="surface">
+      <div class="hero">
+        <div>
+          <h1>Piko Sunucu Yöneticisi</h1>
+          <p>Windows Servisi (<code>PikoMessangerServer</code>) &amp; PostgreSQL kurulumu</p>
+        </div>
+        <div class="svc-pill">
+          <span class="orb" id="svc-orb"></span>
+          <span id="svc-label">Kontrol ediliyor…</span>
+        </div>
+      </div>
+
+      <div class="svc-bar">
+        <span class="exe-path" id="exe-path">pmsg-server.exe aranıyor…</span>
+        <div class="svc-actions">
+          <button type="button" id="btn-start">Başlat</button>
+          <button type="button" id="btn-stop">Durdur</button>
+          <button type="button" id="btn-refresh">Yenile</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button type="button" id="tab-install" class="active">
+          Kurulum &amp; Yapılandırma
+        </button>
+        <button type="button" id="tab-uninstall">
+          Servisi &amp; Veritabanını Kaldır
+        </button>
+      </div>
+
+      <div class="content">
+        <form id="install-panel" class="panel">
+          <div class="section">PostgreSQL Bağlantısı</div>
+          <div class="grid">
+            <label>
+              Sunucu Adresi (Host)
+              <input name="host" id="f-host" value="127.0.0.1" required />
+            </label>
+            <label>
+              Port
+              <input name="port" id="f-port" type="number" value="5432" min="1" max="65535" required />
+            </label>
+          </div>
+          <div class="grid-2">
+            <label>
+              Veritabanı Adı
+              <input name="database" id="f-database" value="pmsg" required />
+            </label>
+            <label>
+              SSL Modu
+              <select name="ssl_mode" id="f-ssl">
+                <option value="disable" selected>disable (Yerel)</option>
+                <option value="prefer">prefer</option>
+                <option value="require">require</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2">
+            <label>
+              Kullanıcı Adı
+              <input name="username" id="f-user" value="postgres" required />
+            </label>
+            <label>
+              Şifre
+              <input name="password" id="f-pass" type="password" value="" required />
+            </label>
+          </div>
+
+          <label class="check">
+            <input type="checkbox" id="f-create-db" checked />
+            Veritabanı yoksa otomatik oluştur (CREATE DATABASE)
+          </label>
+
+          <div class="section">Sunucu &amp; Güvenlik</div>
+          <label>
+            JWT Gizli Anahtarı (en az 32 karakter)
+            <div class="secret-row">
+              <input name="jwt_secret" id="f-secret" minlength="32" required />
+              <button type="button" id="btn-gen">Üret</button>
+            </div>
+          </label>
+          <div class="grid-2">
+            <label>
+              Sunucu Adresi
+              <input name="server_addr" id="f-addr" value="127.0.0.1:8080" required />
+            </label>
+            <label>
+              CORS İstemci Adresi
+              <input name="cors_origin" id="f-cors" value="http://127.0.0.1:5173" required />
+            </label>
+          </div>
+
+          <div class="actions">
+            <button type="button" id="btn-test">Bağlantıyı Test Et</button>
+            <button type="submit" class="primary" id="btn-install">
+              Kur ve Windows Servisi Başlat
+            </button>
+          </div>
+        </form>
+
+        <div id="uninstall-panel" class="panel" hidden>
+          <div class="danger-box">
+            <strong>Windows Servisi ve Veritabanı Kaldırma</strong>
+            <span style="font-size: 12px; color: #5d3636">
+              Bu işlem <code>PikoMessangerServer</code> Windows servisini durdurur ve sistemden kaldırır. İsterseniz mevcut veritabanı tablolarını veya tüm veritabanını da silebilirsiniz.
+            </span>
+          </div>
+
+          <label class="check">
+            <input type="checkbox" id="u-drop-tables" checked />
+            Mevcut Piko tablolarını kaldır (DROP TABLE: users, contacts, messages, notifications…)
+          </label>
+          <label class="check">
+            <input type="checkbox" id="u-drop-db" />
+            Tüm veritabanını tamamen sil (DROP DATABASE)
+          </label>
+          <label class="check">
+            <input type="checkbox" id="u-remove-env" checked />
+            Sunucu <code>.env</code> yapılandırma dosyasını sil
+          </label>
+
+          <div class="actions">
+            <button type="button" class="danger" id="btn-uninstall">
+              Windows Servisini ve Seçili DB Tanımlarını Kaldır
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="status" class="status" role="status"></div>
+
+      <div class="log-box">
+        <div class="log-head">
+          <span>İşlem Günlüğü</span>
+          <button type="button" id="btn-clear-log">Temizle</button>
+        </div>
+        <div id="log-lines" class="log-lines" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <script>
+      const tauri = window.__TAURI__;
+      const currentWin = tauri.window.getCurrentWindow();
+      const invoke = tauri.core.invoke;
+
+      document.getElementById('titlebar').addEventListener('mousedown', (e) => {
+        if (e.target.closest('button') || e.button !== 0) return;
+        currentWin.startDragging();
+      });
+      document.getElementById('win-min').addEventListener('click', () => currentWin.minimize());
+      document.getElementById('win-close').addEventListener('click', () => currentWin.close());
+
+      const statusBox = document.getElementById('status');
+      const logLines = document.getElementById('log-lines');
+      const svcOrb = document.getElementById('svc-orb');
+      const svcLabel = document.getElementById('svc-label');
+      const exePathEl = document.getElementById('exe-path');
+      const secretEl = document.getElementById('f-secret');
+
+      function appendLog(level, message) {
+        const line = document.createElement('div');
+        line.className = 'log-line ' + (level || 'info');
+        const ts = new Date().toLocaleTimeString('tr-TR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        const tSpan = document.createElement('span');
+        tSpan.className = 't';
+        tSpan.textContent = '[' + ts + ']';
+        line.append(tSpan, document.createTextNode(message));
+        logLines.append(line);
+        logLines.scrollTop = logLines.scrollHeight;
+      }
+
+      document.getElementById('btn-clear-log').addEventListener('click', () => {
+        logLines.replaceChildren();
+      });
+
+      tauri.event.listen('setup-log', (e) => {
+        const p = e.payload || {};
+        appendLog(p.level || 'info', String(p.message || ''));
+      });
+
+      appendLog('info', 'Piko Sunucu Kurulum Yöneticisi hazır.');
+
+      function randomSecret() {
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      }
+      secretEl.value = randomSecret();
+      document.getElementById('btn-gen').addEventListener('click', () => {
+        secretEl.value = randomSecret();
+      });
+
+      function showStatus(kind, msg) {
+        statusBox.className = 'status show ' + kind;
+        statusBox.textContent = msg;
+      }
+
+      function renderServiceState(state) {
+        svcOrb.className = 'orb ' + state;
+        const labels = {
+          running: 'Servis: Çalışıyor',
+          stopped: 'Servis: Durduruldu',
+          pending: 'Servis: İşlemde…',
+          not_installed: 'Servis: Kurulu Değil',
+        };
+        svcLabel.textContent = labels[state] || 'Servis: Bilinmiyor';
+        document.getElementById('btn-start').disabled = state !== 'stopped';
+        document.getElementById('btn-stop').disabled = state !== 'running';
+      }
+
+      async function refreshStatus(fillForm = false) {
+        try {
+          const s = await invoke('get_status');
+          renderServiceState(s.service_state);
+          exePathEl.textContent = s.server_exe
+            ? 'Sunucu: ' + s.server_exe
+            : 'pmsg-server.exe bulunamadı!';
+          if (fillForm && s.env_found) {
+            if (s.saved_host) document.getElementById('f-host').value = s.saved_host;
+            if (s.saved_port) document.getElementById('f-port').value = s.saved_port;
+            if (s.saved_database) document.getElementById('f-database').value = s.saved_database;
+            if (s.saved_username) document.getElementById('f-user').value = s.saved_username;
+            if (s.saved_server_addr) document.getElementById('f-addr').value = s.saved_server_addr;
+            if (s.saved_cors_origin) document.getElementById('f-cors').value = s.saved_cors_origin;
+            if (s.saved_jwt_secret) secretEl.value = s.saved_jwt_secret;
+          }
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      }
+
+      function getDbFields() {
+        return {
+          host: document.getElementById('f-host').value.trim(),
+          port: Number(document.getElementById('f-port').value || 5432),
+          database: document.getElementById('f-database').value.trim(),
+          username: document.getElementById('f-user').value.trim(),
+          password: document.getElementById('f-pass').value,
+          ssl_mode: document.getElementById('f-ssl').value,
+        };
+      }
+
+      function getInstallPayload() {
+        return {
+          ...getDbFields(),
+          create_if_missing: document.getElementById('f-create-db').checked,
+          jwt_secret: secretEl.value.trim(),
+          server_addr: document.getElementById('f-addr').value.trim(),
+          cors_origin: document.getElementById('f-cors').value.trim(),
+        };
+      }
+
+      // Tabs
+      const tabInstall = document.getElementById('tab-install');
+      const tabUninstall = document.getElementById('tab-uninstall');
+      const installPanel = document.getElementById('install-panel');
+      const uninstallPanel = document.getElementById('uninstall-panel');
+
+      tabInstall.addEventListener('click', () => {
+        tabInstall.classList.add('active');
+        tabUninstall.classList.remove('active');
+        installPanel.hidden = false;
+        uninstallPanel.hidden = true;
+      });
+      tabUninstall.addEventListener('click', () => {
+        tabUninstall.classList.add('active');
+        tabInstall.classList.remove('active');
+        uninstallPanel.hidden = false;
+        installPanel.hidden = true;
+      });
+
+      document.getElementById('u-drop-db').addEventListener('change', (e) => {
+        if (e.target.checked) document.getElementById('u-drop-tables').checked = false;
+      });
+      document.getElementById('u-drop-tables').addEventListener('change', (e) => {
+        if (e.target.checked) document.getElementById('u-drop-db').checked = false;
+      });
+
+      document.getElementById('btn-refresh').addEventListener('click', () => refreshStatus(false));
+
+      document.getElementById('btn-start').addEventListener('click', async () => {
+        showStatus('info', 'Windows servisi başlatılıyor…');
+        try {
+          const res = await invoke('control_service', { action: 'start' });
+          renderServiceState(res.service_state);
+          showStatus('ok', res.message);
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      });
+
+      document.getElementById('btn-stop').addEventListener('click', async () => {
+        showStatus('info', 'Windows servisi durduruluyor…');
+        try {
+          const res = await invoke('control_service', { action: 'stop' });
+          renderServiceState(res.service_state);
+          showStatus('ok', res.message);
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      });
+
+      document.getElementById('btn-test').addEventListener('click', async () => {
+        showStatus('info', 'PostgreSQL bağlantısı test ediliyor…');
+        try {
+          const msg = await invoke('test_db', { payload: getInstallPayload() });
+          showStatus('ok', msg);
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      });
+
+      installPanel.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showStatus('info', 'Veritabanı kuruluyor ve Windows servisi yapılandırılıyor…');
+        try {
+          const res = await invoke('install_server', { payload: getInstallPayload() });
+          renderServiceState(res.service_state);
+          showStatus('ok', res.message);
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      });
+
+      document.getElementById('btn-uninstall').addEventListener('click', async () => {
+        const dropDb = document.getElementById('u-drop-db').checked;
+        const dropTables = document.getElementById('u-drop-tables').checked;
+        const removeEnv = document.getElementById('u-remove-env').checked;
+        showStatus('info', 'Windows servisi ve seçili veritabanı tanımları kaldırılıyor…');
+        try {
+          const res = await invoke('uninstall_server', {
+            payload: {
+              ...getDbFields(),
+              drop_database: dropDb,
+              drop_tables: dropTables,
+              remove_env: removeEnv,
+            },
+          });
+          renderServiceState(res.service_state);
+          showStatus('ok', res.message);
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      });
+
+      refreshStatus(true);
+    </script>
+  </body>
+</html>

@@ -62,7 +62,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add Cargo.toml apps/desktop/tauri.conf.json ui/app/package.json ui/piko-ui/package.json ui/app/src/version.ts
+          git add Cargo.toml apps/desktop/tauri.conf.json apps/server-setup/tauri.conf.json ui/app/package.json ui/piko-ui/package.json ui/app/src/version.ts
           git commit -m "chore(release): ${TAG} [skip ci]"
           git tag -a "${TAG}" -m "Release ${TAG}"
           git push origin HEAD:main
@@ -94,7 +94,7 @@ jobs:
           rustup default stable
 
       - name: Build Windows x64 release binaries
-        run: cargo build --release -p pmsg -p pmsg-server
+        run: cargo build --release -p pmsg -p pmsg-server -p pmsg-server-setup
 
       - name: Package release archives and checksums
         shell: pwsh
@@ -107,18 +107,21 @@ jobs:
           $desktopZip = "$out/pmsg-v$env:RELEASE_VERSION-windows-x64.zip"
           $serverZip = "$out/pmsg-server-v$env:RELEASE_VERSION-windows-x64.zip"
 
-          Compress-Archive -Path `
-            'target/release/pmsg.exe', `
-            'target/release/WebView2Loader.dll', `
-            'LICENSE' `
-            -DestinationPath $desktopZip
+          $desktopFiles = @('target/release/pmsg.exe', 'LICENSE')
+          $serverFiles = @(
+            'target/release/pmsg-server.exe',
+            'target/release/pmsg-server-setup.exe',
+            'apps/server/.env.example',
+            'apps/server/docker-compose.yml',
+            'LICENSE'
+          )
+          if (Test-Path 'target/release/WebView2Loader.dll') {
+            $desktopFiles += 'target/release/WebView2Loader.dll'
+            $serverFiles += 'target/release/WebView2Loader.dll'
+          }
 
-          Compress-Archive -Path `
-            'target/release/pmsg-server.exe', `
-            'apps/server/.env.example', `
-            'apps/server/docker-compose.yml', `
-            'LICENSE' `
-            -DestinationPath $serverZip
+          Compress-Archive -Path $desktopFiles -DestinationPath $desktopZip
+          Compress-Archive -Path $serverFiles -DestinationPath $serverZip
 
           $hashes = Get-ChildItem "$out/*.zip" | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()

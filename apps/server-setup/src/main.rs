@@ -1,0 +1,805 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+use serde::{Deserialize, Serialize};
+use sqlx::{postgres::PgPoolOptions, Row};
+use tauri::{AppHandle, Emitter};
+
+const SERVICE_NAME: &str = "PikoMessangerServer";
+const SERVICE_DISPLAY: &str = "Piko Messanger Server";
+
+#[derive(Debug, Deserialize)]
+struct SetupPayload {
+    host: String,
+    port: u16,
+    database: String,
+    username: String,
+    password: String,
+    ssl_mode: String,
+    create_if_missing: bool,
+    jwt_secret: String,
+    server_addr: String,
+    cors_origin: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct UninstallPayload {
+    host: String,
+    port: u16,
+    database: String,
+    username: String,
+    password: String,
+    ssl_mode: String,
+    drop_database: bool,
+    drop_tables: bool,
+    remove_env: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusResponse {
+    service_state: String,
+    server_exe: Option<String>,
+    env_found: bool,
+    saved_host: Option<String>,
+    saved_port: Option<u16>,
+    saved_database: Option<String>,
+    saved_username: Option<String>,
+    saved_server_addr: Option<String>,
+    saved_cors_origin: Option<String>,
+    saved_jwt_secret: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct ActionResponse {
+    ok: bool,
+    message: String,
+    service_state: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SetupLogEvent {
+    level: &'static str,
+    message: String,
+}
+
+fn emit_log(app: &AppHandle, level: &'static str, message: impl Into<String>) {
+    let _ = app.emit(
+        "setup-log",
+        SetupLogEvent {
+            level,
+            message: message.into(),
+        },
+    );
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+fn validate_db_name(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    let valid_start = trimmed
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    let valid_chars = trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !(1..=63).contains(&trimmed.len()) || !valid_start || !valid_chars {
+        return Err(
+            "Veritabanı adı harf veya '_' ile başlamalı, en fazla 63 karakter (harf, rakam, _, -) olmalıdır."
+                .into(),
+        );
+    }
+    Ok(trimmed)
+}
+
+fn build_db_url(
+    host: &str,
+    port: u16,
+    db: &str,
+    user: &str,
+    password: &str,
+    ssl_mode: &str,
+) -> Result<String, String> {
+    let host = host.trim();
+    let user = user.trim();
+    if host.is_empty() || user.is_empty() || db.trim().is_empty() {
+        return Err("Host, veritabanı adı ve kullanıcı adı zorunludur.".into());
+    }
+    let ssl = match ssl_mode {
+        "disable" | "prefer" | "require" => ssl_mode,
+        _ => "disable",
+    };
+    Ok(format!(
+        "postgres://{}:{}@{}:{}/{}?sslmode={}",
+        percent_encode(user),
+        percent_encode(password),
+        host,
+        port,
+        percent_encode(db.trim()),
+        ssl
+    ))
+}
+
+fn locate_server_exe() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("pmsg-server.exe");
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    for candidate in [
+        "target/release/pmsg-server.exe",
+        "target/debug/pmsg-server.exe",
+        "pmsg-server.exe",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return std::fs::canonicalize(&p).ok().or(Some(p));
+        }
+    }
+    None
+}
+
+fn env_targets(server_exe: Option<&Path>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(exe) = server_exe {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join(".env"));
+        }
+    }
+    let workspace_server = Path::new("apps/server");
+    if workspace_server.is_dir() {
+        let p = workspace_server.join(".env");
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    if paths.is_empty() {
+        paths.push(PathBuf::from(".env"));
+    }
+    paths
+}
+
+fn sc_command(args: &[&str]) -> Command {
+    let mut cmd = Command::new("sc.exe");
+    cmd.args(args);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+fn query_windows_service_state() -> String {
+    let output = sc_command(&["query", SERVICE_NAME]).output();
+    let Ok(out) = output else {
+        return "not_installed".into();
+    };
+    if !out.status.success() {
+        return "not_installed".into();
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_ascii_uppercase();
+    if text.contains("RUNNING") {
+        "running".into()
+    } else if text.contains("STOPPED") {
+        "stopped".into()
+    } else if text.contains("START_PENDING") || text.contains("STOP_PENDING") {
+        "pending".into()
+    } else {
+        "unknown".into()
+    }
+}
+
+fn run_sc(args: &[&str]) -> Result<String, String> {
+    let out = sc_command(args)
+        .output()
+        .map_err(|e| format!("sc.exe çalıştırılamadı: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    if out.status.success() {
+        Ok(stdout)
+    } else {
+        let code = out.status.code().unwrap_or(-1);
+        if code == 5 || stdout.contains("Access is denied") || stderr.contains("Access is denied") {
+            return Err(
+                "Windows servisi işlemi için Yönetici (Administrator) yetkisi gerekiyor. pmsg-server-setup uygulamasını 'Yönetici olarak çalıştır' ile açın."
+                    .into(),
+            );
+        }
+        Err(format!("sc.exe hatası (kod {code}): {} {}", stdout, stderr))
+    }
+}
+
+async fn ensure_database_exists(p: &SetupPayload) -> Result<bool, String> {
+    let db_name = validate_db_name(&p.database)?;
+    let admin_url = build_db_url(
+        &p.host,
+        p.port,
+        "postgres",
+        &p.username,
+        &p.password,
+        &p.ssl_mode,
+    )?;
+    let admin_pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&admin_url)
+        .await
+        .map_err(|e| format!("PostgreSQL sunucusuna (postgres) bağlanılamadı: {e}"))?;
+
+    let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
+        .bind(db_name)
+        .fetch_optional(&admin_pool)
+        .await
+        .map_err(|e| format!("Veritabanı kontrolü başarısız: {e}"))?;
+
+    let created = if exists.is_none() {
+        let sql = format!("CREATE DATABASE \"{db_name}\"");
+        sqlx::query(&sql)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| format!("'{db_name}' veritabanı oluşturulamadı: {e}"))?;
+        true
+    } else {
+        false
+    };
+    admin_pool.close().await;
+    Ok(created)
+}
+
+#[tauri::command]
+fn get_status() -> StatusResponse {
+    let service_state = query_windows_service_state();
+    let server_exe = locate_server_exe();
+
+    let mut resp = StatusResponse {
+        service_state,
+        server_exe: server_exe.as_ref().map(|p| p.display().to_string()),
+        env_found: false,
+        saved_host: None,
+        saved_port: None,
+        saved_database: None,
+        saved_username: None,
+        saved_server_addr: None,
+        saved_cors_origin: None,
+        saved_jwt_secret: None,
+    };
+
+    for path in env_targets(server_exe.as_deref()) {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            resp.env_found = true;
+            for line in content.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    let key = k.trim();
+                    let val = v.trim().to_owned();
+                    match key {
+                        "SERVER_ADDR" => resp.saved_server_addr = Some(val),
+                        "CORS_ORIGIN" => resp.saved_cors_origin = Some(val),
+                        "JWT_SECRET" => resp.saved_jwt_secret = Some(val),
+                        "DATABASE_URL" => {
+                            // Parse postgres://user:pass@host:port/db?...
+                            if let Some(rest) = val
+                                .strip_prefix("postgres://")
+                                .or_else(|| val.strip_prefix("postgresql://"))
+                            {
+                                if let Some((creds, host_and_db)) = rest.split_once('@') {
+                                    if let Some((user, _)) = creds.split_once(':') {
+                                        resp.saved_username = Some(user.to_owned());
+                                    }
+                                    if let Some((host_port, db_part)) = host_and_db.split_once('/')
+                                    {
+                                        let db_clean = db_part.split('?').next().unwrap_or(db_part);
+                                        resp.saved_database = Some(db_clean.to_owned());
+                                        if let Some((h, p)) = host_port.split_once(':') {
+                                            resp.saved_host = Some(h.to_owned());
+                                            resp.saved_port = p.parse().ok();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    resp
+}
+
+#[tauri::command]
+async fn test_db(app: AppHandle, payload: SetupPayload) -> Result<String, String> {
+    emit_log(
+        &app,
+        "info",
+        format!(
+            "PostgreSQL bağlantısı test ediliyor ({}:{}/{})...",
+            payload.host.trim(),
+            payload.port,
+            payload.database.trim()
+        ),
+    );
+    let db_name = validate_db_name(&payload.database)?;
+    let url = build_db_url(
+        &payload.host,
+        payload.port,
+        db_name,
+        &payload.username,
+        &payload.password,
+        &payload.ssl_mode,
+    )?;
+
+    match PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&url)
+        .await
+    {
+        Ok(pool) => {
+            let version: String = sqlx::query("SELECT version()")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| format!("Sorgu hatası: {e}"))?
+                .try_get(0)
+                .unwrap_or_else(|_| "PostgreSQL".into());
+            pool.close().await;
+            emit_log(
+                &app,
+                "ok",
+                format!("Veritabanı bağlantısı başarılı: {version}"),
+            );
+            Ok(format!("Bağlantı başarılı: {version}"))
+        }
+        Err(err) => {
+            if payload.create_if_missing {
+                emit_log(
+                    &app,
+                    "info",
+                    format!(
+                        "'{db_name}' bulunamadı, bakım veritabanı (postgres) kontrol ediliyor..."
+                    ),
+                );
+                let admin_url = build_db_url(
+                    &payload.host,
+                    payload.port,
+                    "postgres",
+                    &payload.username,
+                    &payload.password,
+                    &payload.ssl_mode,
+                )?;
+                if let Ok(admin_pool) = PgPoolOptions::new()
+                    .max_connections(1)
+                    .acquire_timeout(Duration::from_secs(5))
+                    .connect(&admin_url)
+                    .await
+                {
+                    let version = sqlx::query("SELECT version()")
+                        .fetch_one(&admin_pool)
+                        .await
+                        .ok()
+                        .and_then(|r| r.try_get::<String, _>(0).ok())
+                        .unwrap_or_else(|| "PostgreSQL".into());
+                    admin_pool.close().await;
+                    let msg = format!(
+                        "{version} — '{db_name}' veritabanı henüz yok, kurulum sırasında otomatik oluşturulacak."
+                    );
+                    emit_log(&app, "ok", msg.clone());
+                    return Ok(msg);
+                }
+            }
+            let msg = format!("PostgreSQL bağlantısı kurulamadı: {err}");
+            emit_log(&app, "err", msg.clone());
+            Err(msg)
+        }
+    }
+}
+
+#[tauri::command]
+async fn install_server(app: AppHandle, payload: SetupPayload) -> Result<ActionResponse, String> {
+    emit_log(&app, "info", "=== Kurulum başlatıldı ===");
+    if payload.jwt_secret.trim().len() < 32 {
+        emit_log(&app, "err", "JWT_SECRET en az 32 karakter olmalıdır.");
+        return Err("JWT_SECRET en az 32 karakter olmalıdır.".into());
+    }
+    let db_name = validate_db_name(&payload.database)?.to_owned();
+    let database_url = build_db_url(
+        &payload.host,
+        payload.port,
+        &db_name,
+        &payload.username,
+        &payload.password,
+        &payload.ssl_mode,
+    )?;
+
+    let created_db = if payload.create_if_missing {
+        emit_log(
+            &app,
+            "info",
+            format!("[1/5] Veritabanı kontrol ediliyor ('{db_name}')..."),
+        );
+        let created = ensure_database_exists(&payload).await.inspect_err(|e| {
+            emit_log(&app, "err", e.clone());
+        })?;
+        if created {
+            emit_log(&app, "ok", format!("'{db_name}' veritabanı oluşturuldu."));
+        } else {
+            emit_log(&app, "ok", format!("'{db_name}' veritabanı zaten mevcut."));
+        }
+        created
+    } else {
+        emit_log(&app, "info", "[1/5] Mevcut veritabanı kullanılacak.");
+        false
+    };
+
+    emit_log(
+        &app,
+        "info",
+        "[2/5] PostgreSQL bağlantısı açılıyor ve tablolar (migration) kuruluyor...",
+    );
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&database_url)
+        .await
+        .map_err(|e| {
+            let msg = format!("PostgreSQL bağlantısı kurulamadı: {e}");
+            emit_log(&app, "err", msg.clone());
+            msg
+        })?;
+
+    sqlx::migrate!("../server/migrations")
+        .run(&pool)
+        .await
+        .map_err(|e| {
+            let msg = format!("Veritabanı tabloları (migration) kurulamadı: {e}");
+            emit_log(&app, "err", msg.clone());
+            msg
+        })?;
+    pool.close().await;
+    emit_log(
+        &app,
+        "ok",
+        "Veritabanı tabloları (users, contacts, messages, contact_requests, notifications) hazır.",
+    );
+
+    emit_log(
+        &app,
+        "info",
+        "[3/5] pmsg-server.exe ve .env dosyası hazırlanıyor...",
+    );
+    let server_exe = locate_server_exe().ok_or_else(|| {
+        let msg = "pmsg-server.exe bulunamadı. Önce 'cargo build --release -p pmsg-server' ile derleyin veya pmsg-server.exe dosyasını bu uygulamanın yanına koyun.".to_string();
+        emit_log(&app, "err", msg.clone());
+        msg
+    })?;
+
+    let env_content = format!(
+        "DATABASE_URL={}\nJWT_SECRET={}\nACCESS_TOKEN_TTL_SECS=900\nREFRESH_TOKEN_TTL_DAYS=30\nSERVER_ADDR={}\nCORS_ORIGIN={}\nRUST_LOG=pmsg_server=info,tower_http=info\n",
+        database_url,
+        payload.jwt_secret.trim(),
+        payload.server_addr.trim(),
+        payload.cors_origin.trim()
+    );
+    for path in env_targets(Some(&server_exe)) {
+        std::fs::write(&path, &env_content).map_err(|e| {
+            let msg = format!("{} yazılamadı: {e}", path.display());
+            emit_log(&app, "err", msg.clone());
+            msg
+        })?;
+        emit_log(&app, "ok", format!(".env kaydedildi: {}", path.display()));
+    }
+
+    let exe_str = server_exe
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
+    let bin_path_val = format!("\"{exe_str}\" --service");
+
+    emit_log(
+        &app,
+        "info",
+        format!("[4/5] Windows servisi ({SERVICE_NAME}) yapılandırılıyor..."),
+    );
+    let current_state = query_windows_service_state();
+    if current_state == "running" {
+        emit_log(&app, "info", "Çalışan mevcut servis durduruluyor...");
+        let _ = run_sc(&["stop", SERVICE_NAME]);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+
+    if current_state == "not_installed" {
+        run_sc(&[
+            "create",
+            SERVICE_NAME,
+            "binPath=",
+            &bin_path_val,
+            "start=",
+            "auto",
+            "DisplayName=",
+            SERVICE_DISPLAY,
+        ])
+        .inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+        emit_log(
+            &app,
+            "ok",
+            format!("'{SERVICE_NAME}' Windows servisi oluşturuldu."),
+        );
+    } else {
+        run_sc(&[
+            "config",
+            SERVICE_NAME,
+            "binPath=",
+            &bin_path_val,
+            "start=",
+            "auto",
+            "DisplayName=",
+            SERVICE_DISPLAY,
+        ])
+        .inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+        emit_log(
+            &app,
+            "ok",
+            format!("'{SERVICE_NAME}' Windows servis yapılandırması güncellendi."),
+        );
+    }
+    let _ = run_sc(&[
+        "description",
+        SERVICE_NAME,
+        "Piko Messanger E2EE Sohbet ve Bildirim Sunucusu",
+    ]);
+
+    emit_log(
+        &app,
+        "info",
+        format!("[5/5] '{SERVICE_NAME}' servisi başlatılıyor..."),
+    );
+    run_sc(&["start", SERVICE_NAME]).inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let final_state = query_windows_service_state();
+    emit_log(
+        &app,
+        "ok",
+        format!("Kurulum tamamlandı. Servis durumu: {final_state}"),
+    );
+
+    let db_msg = if created_db {
+        format!("'{db_name}' veritabanı oluşturuldu, tablolar kuruldu")
+    } else {
+        format!("'{db_name}' tabloları güncellendi")
+    };
+
+    Ok(ActionResponse {
+        ok: true,
+        message: format!("{db_msg} ve '{SERVICE_NAME}' Windows servisi kurularak başlatıldı."),
+        service_state: final_state,
+    })
+}
+
+#[tauri::command]
+async fn control_service(app: AppHandle, action: String) -> Result<ActionResponse, String> {
+    match action.as_str() {
+        "start" => {
+            emit_log(
+                &app,
+                "info",
+                format!("'{SERVICE_NAME}' servisi başlatılıyor..."),
+            );
+            run_sc(&["start", SERVICE_NAME]).inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let st = query_windows_service_state();
+            emit_log(&app, "ok", format!("Servis başlatıldı (durum: {st})."));
+            Ok(ActionResponse {
+                ok: true,
+                message: "Windows servisi başlatıldı.".into(),
+                service_state: st,
+            })
+        }
+        "stop" => {
+            emit_log(
+                &app,
+                "info",
+                format!("'{SERVICE_NAME}' servisi durduruluyor..."),
+            );
+            run_sc(&["stop", SERVICE_NAME]).inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let st = query_windows_service_state();
+            emit_log(&app, "ok", format!("Servis durduruldu (durum: {st})."));
+            Ok(ActionResponse {
+                ok: true,
+                message: "Windows servisi durduruldu.".into(),
+                service_state: st,
+            })
+        }
+        _ => Err("Geçersiz servis komutu.".into()),
+    }
+}
+
+#[tauri::command]
+async fn uninstall_server(
+    app: AppHandle,
+    payload: UninstallPayload,
+) -> Result<ActionResponse, String> {
+    emit_log(&app, "info", "=== Kaldırma işlemi başlatıldı ===");
+    let mut notes: Vec<String> = Vec::new();
+
+    // 1. Stop & delete Windows Service if installed
+    let state = query_windows_service_state();
+    if state != "not_installed" {
+        if state == "running" {
+            emit_log(
+                &app,
+                "info",
+                format!("[1/3] '{SERVICE_NAME}' servisi durduruluyor..."),
+            );
+            let _ = run_sc(&["stop", SERVICE_NAME]);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        emit_log(
+            &app,
+            "info",
+            format!("[1/3] '{SERVICE_NAME}' Windows servisi siliniyor..."),
+        );
+        run_sc(&["delete", SERVICE_NAME]).inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+        emit_log(
+            &app,
+            "ok",
+            format!("'{SERVICE_NAME}' Windows servisi kaldırıldı."),
+        );
+        notes.push(format!("'{SERVICE_NAME}' Windows servisi kaldırıldı"));
+    } else {
+        emit_log(&app, "info", "[1/3] Windows servisi zaten kurulu değil.");
+        notes.push("Windows servisi zaten kurulu değildi".into());
+    }
+
+    // 2. Drop database or drop tables if requested
+    if payload.drop_database {
+        let db_name = validate_db_name(&payload.database)?;
+        emit_log(
+            &app,
+            "info",
+            format!("[2/3] '{db_name}' veritabanı bağlantıları kapatılıyor ve siliniyor..."),
+        );
+        let admin_url = build_db_url(
+            &payload.host,
+            payload.port,
+            "postgres",
+            &payload.username,
+            &payload.password,
+            &payload.ssl_mode,
+        )?;
+        let admin_pool = PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(&admin_url)
+            .await
+            .map_err(|e| {
+                let msg = format!("PostgreSQL (postgres) bağlantısı kurulamadı: {e}");
+                emit_log(&app, "err", msg.clone());
+                msg
+            })?;
+
+        let _ = sqlx::query(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+        )
+        .bind(db_name)
+        .execute(&admin_pool)
+        .await;
+
+        let drop_sql = format!("DROP DATABASE IF EXISTS \"{db_name}\"");
+        sqlx::query(&drop_sql)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| {
+                let msg = format!("'{db_name}' veritabanı silinemedi: {e}");
+                emit_log(&app, "err", msg.clone());
+                msg
+            })?;
+        admin_pool.close().await;
+        emit_log(&app, "ok", format!("'{db_name}' veritabanı silindi."));
+        notes.push(format!("'{db_name}' veritabanı silindi"));
+    } else if payload.drop_tables {
+        let db_name = validate_db_name(&payload.database)?;
+        emit_log(
+            &app,
+            "info",
+            format!("[2/3] '{db_name}' içindeki Piko tabloları siliniyor..."),
+        );
+        let url = build_db_url(
+            &payload.host,
+            payload.port,
+            db_name,
+            &payload.username,
+            &payload.password,
+            &payload.ssl_mode,
+        )?;
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(&url)
+            .await
+            .map_err(|e| {
+                let msg = format!("PostgreSQL bağlantısı kurulamadı: {e}");
+                emit_log(&app, "err", msg.clone());
+                msg
+            })?;
+
+        sqlx::query(
+            "DROP TABLE IF EXISTS notifications, contact_requests, messages, contacts, refresh_tokens, user_key_bundles, users, _sqlx_migrations CASCADE",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|e| {
+            let msg = format!("Tablolar silinemedi: {e}");
+            emit_log(&app, "err", msg.clone());
+            msg
+        })?;
+        pool.close().await;
+        emit_log(
+            &app,
+            "ok",
+            format!("'{db_name}' içindeki Piko tabloları silindi."),
+        );
+        notes.push(format!("'{db_name}' içindeki Piko tabloları silindi"));
+    } else {
+        emit_log(&app, "info", "[2/3] Veritabanı tanımı korunuyor.");
+    }
+
+    // 3. Remove .env files if requested
+    if payload.remove_env {
+        emit_log(&app, "info", "[3/3] .env dosyaları temizleniyor...");
+        let server_exe = locate_server_exe();
+        for path in env_targets(server_exe.as_deref()) {
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+                emit_log(&app, "ok", format!("Silindi: {}", path.display()));
+            }
+        }
+        notes.push(".env dosyası kaldırıldı".into());
+    } else {
+        emit_log(&app, "info", "[3/3] .env dosyası korunuyor.");
+    }
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    emit_log(&app, "ok", "Kaldırma işlemi tamamlandı.");
+    Ok(ActionResponse {
+        ok: true,
+        message: format!("Kaldırma tamamlandı: {}.", notes.join(", ")),
+        service_state: query_windows_service_state(),
+    })
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_status,
+            test_db,
+            install_server,
+            control_service,
+            uninstall_server
+        ])
+        .run(tauri::generate_context!())
+        .expect("Piko Server Setup başlatılamadı");
+}

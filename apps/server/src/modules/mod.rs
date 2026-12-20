@@ -7,7 +7,7 @@ pub mod user;
 use axum::{routing::get, Json, Router};
 use serde_json::{json, Value};
 
-use crate::{setup::active_status_page, state::AppState};
+use crate::{active_status_page, state::AppState};
 
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "service": "pmsg-server" }))
@@ -16,7 +16,6 @@ async fn health() -> Json<Value> {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(active_status_page))
-        .route("/setup", get(active_status_page))
         .route("/health", get(health))
         .nest("/api/auth", auth::routes::router())
         .nest("/api/users", user::routes::router())
