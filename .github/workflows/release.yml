@@ -62,7 +62,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add Cargo.toml apps/desktop/tauri.conf.json apps/server-setup/tauri.conf.json ui/app/package.json ui/piko-ui/package.json ui/app/src/version.ts
+          git add Cargo.toml Cargo.lock apps/desktop/tauri.conf.json apps/server-setup/tauri.conf.json ui/app/package.json ui/piko-ui/package.json ui/app/src/version.ts
           git commit -m "chore(release): ${TAG} [skip ci]"
           git tag -a "${TAG}" -m "Release ${TAG}"
           git push origin HEAD:main
@@ -106,22 +106,28 @@ jobs:
 
           $desktopZip = "$out/pmsg-v$env:RELEASE_VERSION-windows-x64.zip"
           $serverZip = "$out/pmsg-server-v$env:RELEASE_VERSION-windows-x64.zip"
+          $setupZip = "$out/pmsg-server-setup-v$env:RELEASE_VERSION-windows-x64.zip"
 
           $desktopFiles = @('target/release/pmsg.exe', 'LICENSE')
           $serverFiles = @(
             'target/release/pmsg-server.exe',
-            'target/release/pmsg-server-setup.exe',
             'apps/server/.env.example',
             'apps/server/docker-compose.yml',
             'LICENSE'
           )
+          $setupFiles = @(
+            'target/release/pmsg-server-setup.exe',
+            'target/release/pmsg-server.exe',
+            'LICENSE'
+          )
           if (Test-Path 'target/release/WebView2Loader.dll') {
             $desktopFiles += 'target/release/WebView2Loader.dll'
-            $serverFiles += 'target/release/WebView2Loader.dll'
+            $setupFiles += 'target/release/WebView2Loader.dll'
           }
 
           Compress-Archive -Path $desktopFiles -DestinationPath $desktopZip
           Compress-Archive -Path $serverFiles -DestinationPath $serverZip
+          Compress-Archive -Path $setupFiles -DestinationPath $setupZip
 
           $hashes = Get-ChildItem "$out/*.zip" | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
@@ -138,4 +144,5 @@ jobs:
           files: |
             release-artifacts/pmsg-v${{ needs.version.outputs.version }}-windows-x64.zip
             release-artifacts/pmsg-server-v${{ needs.version.outputs.version }}-windows-x64.zip
+            release-artifacts/pmsg-server-setup-v${{ needs.version.outputs.version }}-windows-x64.zip
             release-artifacts/SHA256SUMS.txt

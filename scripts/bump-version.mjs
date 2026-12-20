@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cargoPath = path.join(root, 'Cargo.toml');
+const cargoLockPath = path.join(root, 'Cargo.lock');
 const tauriConfPath = path.join(root, 'apps', 'desktop', 'tauri.conf.json');
 const setupTauriConfPath = path.join(root, 'apps', 'server-setup', 'tauri.conf.json');
 const appPkgPath = path.join(root, 'ui', 'app', 'package.json');
@@ -60,13 +61,25 @@ function main() {
 
   const next = computeNextVersion(current, arg);
 
-  // 1. Root Cargo.toml ([workspace.package] version)
+  // 1. Root Cargo.toml ([workspace.package] version) & Cargo.lock workspace entries
   const cargo = fs.readFileSync(cargoPath, 'utf8');
   const updatedCargo = cargo.replace(
     /^(version\s*=\s*")(\d+\.\d+\.\d+)(")/m,
     `$1${next}$3`,
   );
   fs.writeFileSync(cargoPath, updatedCargo, 'utf8');
+
+  if (fs.existsSync(cargoLockPath)) {
+    let lock = fs.readFileSync(cargoLockPath, 'utf8');
+    for (const pkg of ['pmsg', 'pmsg-core', 'pmsg-server', 'pmsg-server-setup']) {
+      const re = new RegExp(
+        `(name = "${pkg}"\\r?\\nversion = ")(\\d+\\.\\d+\\.\\d+)(")`,
+        'g',
+      );
+      lock = lock.replace(re, `$1${next}$3`);
+    }
+    fs.writeFileSync(cargoLockPath, lock, 'utf8');
+  }
 
   // 2. apps/desktop/tauri.conf.json & apps/server-setup/tauri.conf.json
   updateJsonVersion(tauriConfPath, next);

@@ -25,7 +25,6 @@ jobs:
           name: pmsg-windows
           path: |
             target/release/pmsg.exe
-            target/release/WebView2Loader.dll
             target/release/pmsg-server.exe
             target/release/pmsg-server-setup.exe
             LICENSE
