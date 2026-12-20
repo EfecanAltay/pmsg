@@ -11,20 +11,22 @@ jobs:
         with:
           node-version: 22
       - run: npm --prefix ui/app ci
+      - run: npm --prefix ui/app run typecheck
       - run: npm --prefix ui/app run build
       - run: rustup update stable
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
-      - run: cargo test -p pmsg-core --locked
+      - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --release -p pmsg --locked
+      - run: cargo build --release -p pmsg -p pmsg-server --locked
       - uses: actions/upload-artifact@v4
         with:
           name: pmsg-windows
           path: |
             target/release/pmsg.exe
             target/release/WebView2Loader.dll
+            target/release/pmsg-server.exe
             LICENSE
   ui:
     runs-on: ubuntu-latest
@@ -34,6 +36,7 @@ jobs:
         with:
           node-version: 22
       - run: npm --prefix ui/app ci
+      - run: npm --prefix ui/app run typecheck
       - run: npm --prefix ui/app run build
       - run: npm install --no-save playwright@1.62.1
       - run: npx playwright install --with-deps chromium
