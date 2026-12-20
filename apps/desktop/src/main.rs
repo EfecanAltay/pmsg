@@ -1,8 +1,71 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use pmsg_core::{Action, Session};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+#[cfg(windows)]
+mod single_instance {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SW_RESTORE: i32 = 9;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *const u8, initial_owner: i32, name: *const u16) -> *mut u8;
+        fn GetLastError() -> u32;
+        fn CloseHandle(handle: *mut u8) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut u8;
+        fn ShowWindow(hwnd: *mut u8, cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: *mut u8) -> i32;
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    pub struct InstanceGuard(*mut u8);
+
+    impl Drop for InstanceGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    /// Acquires a per-user Windows mutex. Returns `None` if another `pmsg.exe` is already running
+    /// (and brings the existing window to the foreground).
+    pub fn acquire() -> Option<InstanceGuard> {
+        let name = to_wide("Local\\app.piko.pmsg.single_instance");
+        unsafe {
+            let handle = CreateMutexW(ptr::null(), 0, name.as_ptr());
+            if handle.is_null() {
+                return Some(InstanceGuard(ptr::null_mut()));
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(handle);
+                let title = to_wide("Piko Messanger");
+                let hwnd = FindWindowW(ptr::null(), title.as_ptr());
+                if !hwnd.is_null() {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                }
+                return None;
+            }
+            Some(InstanceGuard(handle))
+        }
+    }
+}
 
 type Shared = Mutex<Session>;
 
@@ -89,6 +152,12 @@ async fn open_chat(
 }
 
 fn main() {
+    #[cfg(windows)]
+    let _instance_guard = match single_instance::acquire() {
+        Some(guard) => guard,
+        None => return,
+    };
+
     tauri::Builder::default()
         .manage(Mutex::new(Session::demo()))
         .setup(|app| {
