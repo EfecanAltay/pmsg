@@ -8,18 +8,23 @@ use std::{
     time::Duration,
 };
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, Row};
 use tauri::{AppHandle, Emitter};
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const SERVICE_NAME: &str = "PikoMessangerServer";
 const SERVICE_DISPLAY: &str = "Piko Messanger Server";
+const DEFAULT_INSTALL_DIR: &str = r"C:\pmsg-server";
+
+#[cfg(has_embedded_server)]
+const EMBEDDED_SERVER_EXE: &[u8] = include_bytes!(env!("EMBEDDED_SERVER_EXE"));
 
 #[derive(Debug, Deserialize)]
 struct SetupPayload {
+    install_dir: String,
     host: String,
     port: u16,
     database: String,
@@ -34,6 +39,7 @@ struct SetupPayload {
 
 #[derive(Debug, Deserialize)]
 struct UninstallPayload {
+    install_dir: String,
     host: String,
     port: u16,
     database: String,
@@ -42,13 +48,14 @@ struct UninstallPayload {
     ssl_mode: String,
     drop_database: bool,
     drop_tables: bool,
-    remove_env: bool,
+    remove_files: bool,
 }
 
 #[derive(Debug, Serialize)]
 struct StatusResponse {
     service_state: String,
-    server_exe: Option<String>,
+    embedded_ready: bool,
+    install_dir: String,
     env_found: bool,
     saved_host: Option<String>,
     saved_port: Option<u16>,
@@ -113,6 +120,14 @@ fn validate_db_name(name: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
+fn validate_install_dir(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Err("Kurulum dizini boş olamaz.".into());
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
 fn build_db_url(
     host: &str,
     port: u16,
@@ -139,48 +154,6 @@ fn build_db_url(
         percent_encode(db.trim()),
         ssl
     ))
-}
-
-fn locate_server_exe() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("pmsg-server.exe");
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-        }
-    }
-    for candidate in [
-        "target/release/pmsg-server.exe",
-        "target/debug/pmsg-server.exe",
-        "pmsg-server.exe",
-    ] {
-        let p = PathBuf::from(candidate);
-        if p.is_file() {
-            return std::fs::canonicalize(&p).ok().or(Some(p));
-        }
-    }
-    None
-}
-
-fn env_targets(server_exe: Option<&Path>) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if let Some(exe) = server_exe {
-        if let Some(dir) = exe.parent() {
-            paths.push(dir.join(".env"));
-        }
-    }
-    let workspace_server = Path::new("apps/server");
-    if workspace_server.is_dir() {
-        let p = workspace_server.join(".env");
-        if !paths.contains(&p) {
-            paths.push(p);
-        }
-    }
-    if paths.is_empty() {
-        paths.push(PathBuf::from(".env"));
-    }
-    paths
 }
 
 fn sc_command(args: &[&str]) -> Command {
@@ -211,6 +184,31 @@ fn query_windows_service_state() -> String {
     }
 }
 
+/// Reads the installed service binary folder from `sc.exe qc` if the service is already registered.
+fn query_installed_dir() -> Option<PathBuf> {
+    let out = sc_command(&["qc", SERVICE_NAME]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if let Some((_, rhs)) = line.split_once("BINARY_PATH_NAME") {
+            let value = rhs.trim_start_matches([' ', ':']).trim();
+            let exe_part = if let Some(stripped) = value.strip_prefix('"') {
+                stripped.split('"').next().unwrap_or("")
+            } else {
+                value.split_whitespace().next().unwrap_or("")
+            };
+            if !exe_part.is_empty() {
+                if let Some(parent) = Path::new(exe_part).parent() {
+                    return Some(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn run_sc(args: &[&str]) -> Result<String, String> {
     let out = sc_command(args)
         .output()
@@ -228,6 +226,35 @@ fn run_sc(args: &[&str]) -> Result<String, String> {
             );
         }
         Err(format!("sc.exe hatası (kod {code}): {} {}", stdout, stderr))
+    }
+}
+
+fn write_server_binary(target_exe: &Path) -> Result<(), String> {
+    #[cfg(has_embedded_server)]
+    {
+        std::fs::write(target_exe, EMBEDDED_SERVER_EXE)
+            .map_err(|e| format!("{} yazılamadı: {e}", target_exe.display()))?;
+        Ok(())
+    }
+
+    #[cfg(not(has_embedded_server))]
+    {
+        for candidate in [
+            "target/release/pmsg-server.exe",
+            "target/debug/pmsg-server.exe",
+            "pmsg-server.exe",
+        ] {
+            let src = Path::new(candidate);
+            if src.is_file() {
+                std::fs::copy(src, target_exe)
+                    .map_err(|e| format!("{} kopyalanamadı: {e}", target_exe.display()))?;
+                return Ok(());
+            }
+        }
+        Err(
+            "Gömülü pmsg-server.exe bulunamadı. Önce 'cargo build --release -p pmsg-server' ardından 'cargo build --release -p pmsg-server-setup' ile derleyin."
+                .into(),
+        )
     }
 }
 
@@ -271,11 +298,14 @@ async fn ensure_database_exists(p: &SetupPayload) -> Result<bool, String> {
 #[tauri::command]
 fn get_status() -> StatusResponse {
     let service_state = query_windows_service_state();
-    let server_exe = locate_server_exe();
+    let install_dir = query_installed_dir().unwrap_or_else(|| PathBuf::from(DEFAULT_INSTALL_DIR));
+
+    let embedded_ready = cfg!(has_embedded_server);
 
     let mut resp = StatusResponse {
         service_state,
-        server_exe: server_exe.as_ref().map(|p| p.display().to_string()),
+        embedded_ready,
+        install_dir: install_dir.display().to_string(),
         env_found: false,
         saved_host: None,
         saved_port: None,
@@ -286,7 +316,8 @@ fn get_status() -> StatusResponse {
         saved_jwt_secret: None,
     };
 
-    for path in env_targets(server_exe.as_deref()) {
+    let candidates = [install_dir.join(".env"), PathBuf::from("apps/server/.env")];
+    for path in candidates {
         if let Ok(content) = std::fs::read_to_string(&path) {
             resp.env_found = true;
             for line in content.lines() {
@@ -298,7 +329,6 @@ fn get_status() -> StatusResponse {
                         "CORS_ORIGIN" => resp.saved_cors_origin = Some(val),
                         "JWT_SECRET" => resp.saved_jwt_secret = Some(val),
                         "DATABASE_URL" => {
-                            // Parse postgres://user:pass@host:port/db?...
                             if let Some(rest) = val
                                 .strip_prefix("postgres://")
                                 .or_else(|| val.strip_prefix("postgresql://"))
@@ -424,6 +454,10 @@ async fn install_server(app: AppHandle, payload: SetupPayload) -> Result<ActionR
         emit_log(&app, "err", "JWT_SECRET en az 32 karakter olmalıdır.");
         return Err("JWT_SECRET en az 32 karakter olmalıdır.".into());
     }
+
+    let install_dir = validate_install_dir(&payload.install_dir).inspect_err(|e| {
+        emit_log(&app, "err", e.clone());
+    })?;
     let db_name = validate_db_name(&payload.database)?.to_owned();
     let database_url = build_db_url(
         &payload.host,
@@ -485,16 +519,41 @@ async fn install_server(app: AppHandle, payload: SetupPayload) -> Result<ActionR
         "Veritabanı tabloları (users, contacts, messages, contact_requests, notifications) hazır.",
     );
 
+    let current_state = query_windows_service_state();
+    if current_state == "running" {
+        emit_log(
+            &app,
+            "info",
+            "Dosya kopyalamak için çalışan mevcut servis durduruluyor...",
+        );
+        let _ = run_sc(&["stop", SERVICE_NAME]);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+
     emit_log(
         &app,
         "info",
-        "[3/5] pmsg-server.exe ve .env dosyası hazırlanıyor...",
+        format!(
+            "[3/5] Sunucu dosyaları hedef dizine çıkarılıyor: {}",
+            install_dir.display()
+        ),
     );
-    let server_exe = locate_server_exe().ok_or_else(|| {
-        let msg = "pmsg-server.exe bulunamadı. Önce 'cargo build --release -p pmsg-server' ile derleyin veya pmsg-server.exe dosyasını bu uygulamanın yanına koyun.".to_string();
+    std::fs::create_dir_all(&install_dir).map_err(|e| {
+        let msg = format!(
+            "Kurulum dizini oluşturulamadı ({}): {e} (Yönetici olarak çalıştırmayı deneyin)",
+            install_dir.display()
+        );
         emit_log(&app, "err", msg.clone());
         msg
     })?;
+
+    let target_exe = install_dir.join("pmsg-server.exe");
+    write_server_binary(&target_exe).inspect_err(|e| emit_log(&app, "err", e.clone()))?;
+    emit_log(
+        &app,
+        "ok",
+        format!("pmsg-server.exe yerleştirildi: {}", target_exe.display()),
+    );
 
     let env_content = format!(
         "DATABASE_URL={}\nJWT_SECRET={}\nACCESS_TOKEN_TTL_SECS=900\nREFRESH_TOKEN_TTL_DAYS=30\nSERVER_ADDR={}\nCORS_ORIGIN={}\nRUST_LOG=pmsg_server=info,tower_http=info\n",
@@ -503,16 +562,19 @@ async fn install_server(app: AppHandle, payload: SetupPayload) -> Result<ActionR
         payload.server_addr.trim(),
         payload.cors_origin.trim()
     );
-    for path in env_targets(Some(&server_exe)) {
-        std::fs::write(&path, &env_content).map_err(|e| {
-            let msg = format!("{} yazılamadı: {e}", path.display());
-            emit_log(&app, "err", msg.clone());
-            msg
-        })?;
-        emit_log(&app, "ok", format!(".env kaydedildi: {}", path.display()));
-    }
+    let target_env = install_dir.join(".env");
+    std::fs::write(&target_env, &env_content).map_err(|e| {
+        let msg = format!("{} yazılamadı: {e}", target_env.display());
+        emit_log(&app, "err", msg.clone());
+        msg
+    })?;
+    emit_log(
+        &app,
+        "ok",
+        format!(".env kaydedildi: {}", target_env.display()),
+    );
 
-    let exe_str = server_exe
+    let exe_str = target_exe
         .to_string_lossy()
         .trim_start_matches(r"\\?\")
         .to_owned();
@@ -523,12 +585,6 @@ async fn install_server(app: AppHandle, payload: SetupPayload) -> Result<ActionR
         "info",
         format!("[4/5] Windows servisi ({SERVICE_NAME}) yapılandırılıyor..."),
     );
-    let current_state = query_windows_service_state();
-    if current_state == "running" {
-        emit_log(&app, "info", "Çalışan mevcut servis durduruluyor...");
-        let _ = run_sc(&["stop", SERVICE_NAME]);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
 
     if current_state == "not_installed" {
         run_sc(&[
@@ -593,7 +649,10 @@ async fn install_server(app: AppHandle, payload: SetupPayload) -> Result<ActionR
 
     Ok(ActionResponse {
         ok: true,
-        message: format!("{db_msg} ve '{SERVICE_NAME}' Windows servisi kurularak başlatıldı."),
+        message: format!(
+            "{db_msg}, sunucu '{}' dizinine kuruldu ve '{SERVICE_NAME}' başlatıldı.",
+            install_dir.display()
+        ),
         service_state: final_state,
     })
 }
@@ -644,6 +703,9 @@ async fn uninstall_server(
 ) -> Result<ActionResponse, String> {
     emit_log(&app, "info", "=== Kaldırma işlemi başlatıldı ===");
     let mut notes: Vec<String> = Vec::new();
+    let installed_dir = query_installed_dir()
+        .or_else(|| validate_install_dir(&payload.install_dir).ok())
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_INSTALL_DIR));
 
     // 1. Stop & delete Windows Service if installed
     let state = query_windows_service_state();
@@ -767,19 +829,30 @@ async fn uninstall_server(
         emit_log(&app, "info", "[2/3] Veritabanı tanımı korunuyor.");
     }
 
-    // 3. Remove .env files if requested
-    if payload.remove_env {
-        emit_log(&app, "info", "[3/3] .env dosyaları temizleniyor...");
-        let server_exe = locate_server_exe();
-        for path in env_targets(server_exe.as_deref()) {
-            if path.is_file() {
-                let _ = std::fs::remove_file(&path);
-                emit_log(&app, "ok", format!("Silindi: {}", path.display()));
+    // 3. Remove installed server files & .env if requested
+    if payload.remove_files {
+        emit_log(
+            &app,
+            "info",
+            format!(
+                "[3/3] Kurulum dizini temizleniyor: {}",
+                installed_dir.display()
+            ),
+        );
+        for file_name in ["pmsg-server.exe", ".env"] {
+            let p = installed_dir.join(file_name);
+            if p.is_file() {
+                if let Err(err) = std::fs::remove_file(&p) {
+                    emit_log(&app, "err", format!("{} silinemedi: {err}", p.display()));
+                } else {
+                    emit_log(&app, "ok", format!("Silindi: {}", p.display()));
+                }
             }
         }
-        notes.push(".env dosyası kaldırıldı".into());
+        let _ = std::fs::remove_dir(&installed_dir);
+        notes.push("sunucu dosyaları ve .env kaldırıldı".into());
     } else {
-        emit_log(&app, "info", "[3/3] .env dosyası korunuyor.");
+        emit_log(&app, "info", "[3/3] Kurulum dosyaları korunuyor.");
     }
 
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -791,10 +864,49 @@ async fn uninstall_server(
     })
 }
 
+#[tauri::command]
+async fn pick_install_dir(initial_dir: Option<String>) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.Description = 'Piko Messanger Server kurulum dizinini seçin'
+$dlg.ShowNewFolderButton = $true
+if ($env:PIKO_INIT_DIR -and (Test-Path -LiteralPath $env:PIKO_INIT_DIR)) {
+  $dlg.SelectedPath = $env:PIKO_INIT_DIR
+}
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  Write-Output $dlg.SelectedPath
+}
+"#;
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        if let Some(dir) = initial_dir {
+            cmd.env("PIKO_INIT_DIR", dir);
+        }
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Klasör seçici açılamadı: {e}"))?;
+        let selected = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if selected.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(selected))
+        }
+    })
+    .await
+    .map_err(|e| format!("Klasör seçici görevi başarısız: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_status,
+            pick_install_dir,
             test_db,
             install_server,
             control_service,

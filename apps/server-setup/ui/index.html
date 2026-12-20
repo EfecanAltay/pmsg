@@ -402,6 +402,15 @@
 
       <div class="content">
         <form id="install-panel" class="panel">
+          <div class="section">Kurulum Konumu</div>
+          <label>
+            Kurulum Dizini (pmsg-server.exe ve .env buraya kopyalanır)
+            <div class="secret-row">
+              <input name="install_dir" id="f-dir" value="C:\pmsg-server" required />
+              <button type="button" id="btn-browse">Gözat…</button>
+            </div>
+          </label>
+
           <div class="section">PostgreSQL Bağlantısı</div>
           <div class="grid">
             <label>
@@ -487,8 +496,8 @@
             Tüm veritabanını tamamen sil (DROP DATABASE)
           </label>
           <label class="check">
-            <input type="checkbox" id="u-remove-env" checked />
-            Sunucu <code>.env</code> yapılandırma dosyasını sil
+            <input type="checkbox" id="u-remove-files" checked />
+            Kurulum dizinindeki <code>pmsg-server.exe</code> ve <code>.env</code> dosyalarını sil
           </label>
 
           <div class="actions">
@@ -566,6 +575,21 @@
         secretEl.value = randomSecret();
       });
 
+      document.getElementById('btn-browse').addEventListener('click', async () => {
+        const dirInput = document.getElementById('f-dir');
+        try {
+          const picked = await invoke('pick_install_dir', {
+            initialDir: dirInput.value.trim() || null,
+          });
+          if (picked) {
+            dirInput.value = picked;
+            appendLog('info', 'Kurulum dizini seçildi: ' + picked);
+          }
+        } catch (err) {
+          showStatus('err', String(err));
+        }
+      });
+
       function showStatus(kind, msg) {
         statusBox.className = 'status show ' + kind;
         statusBox.textContent = msg;
@@ -588,17 +612,20 @@
         try {
           const s = await invoke('get_status');
           renderServiceState(s.service_state);
-          exePathEl.textContent = s.server_exe
-            ? 'Sunucu: ' + s.server_exe
-            : 'pmsg-server.exe bulunamadı!';
-          if (fillForm && s.env_found) {
-            if (s.saved_host) document.getElementById('f-host').value = s.saved_host;
-            if (s.saved_port) document.getElementById('f-port').value = s.saved_port;
-            if (s.saved_database) document.getElementById('f-database').value = s.saved_database;
-            if (s.saved_username) document.getElementById('f-user').value = s.saved_username;
-            if (s.saved_server_addr) document.getElementById('f-addr').value = s.saved_server_addr;
-            if (s.saved_cors_origin) document.getElementById('f-cors').value = s.saved_cors_origin;
-            if (s.saved_jwt_secret) secretEl.value = s.saved_jwt_secret;
+          exePathEl.textContent = s.embedded_ready
+            ? 'Gömülü sunucu hazır → ' + s.install_dir
+            : 'Kurulum hedefi: ' + s.install_dir;
+          if (fillForm) {
+            if (s.install_dir) document.getElementById('f-dir').value = s.install_dir;
+            if (s.env_found) {
+              if (s.saved_host) document.getElementById('f-host').value = s.saved_host;
+              if (s.saved_port) document.getElementById('f-port').value = s.saved_port;
+              if (s.saved_database) document.getElementById('f-database').value = s.saved_database;
+              if (s.saved_username) document.getElementById('f-user').value = s.saved_username;
+              if (s.saved_server_addr) document.getElementById('f-addr').value = s.saved_server_addr;
+              if (s.saved_cors_origin) document.getElementById('f-cors').value = s.saved_cors_origin;
+              if (s.saved_jwt_secret) secretEl.value = s.saved_jwt_secret;
+            }
           }
         } catch (err) {
           showStatus('err', String(err));
@@ -607,6 +634,7 @@
 
       function getDbFields() {
         return {
+          install_dir: document.getElementById('f-dir').value.trim(),
           host: document.getElementById('f-host').value.trim(),
           port: Number(document.getElementById('f-port').value || 5432),
           database: document.getElementById('f-database').value.trim(),
@@ -701,7 +729,7 @@
       document.getElementById('btn-uninstall').addEventListener('click', async () => {
         const dropDb = document.getElementById('u-drop-db').checked;
         const dropTables = document.getElementById('u-drop-tables').checked;
-        const removeEnv = document.getElementById('u-remove-env').checked;
+        const removeFiles = document.getElementById('u-remove-files').checked;
         showStatus('info', 'Windows servisi ve seçili veritabanı tanımları kaldırılıyor…');
         try {
           const res = await invoke('uninstall_server', {
@@ -709,7 +737,7 @@
               ...getDbFields(),
               drop_database: dropDb,
               drop_tables: dropTables,
-              remove_env: removeEnv,
+              remove_files: removeFiles,
             },
           });
           renderServiceState(res.service_state);
