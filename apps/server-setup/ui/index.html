@@ -612,11 +612,12 @@
         try {
           const s = await invoke('get_status');
           renderServiceState(s.service_state);
+          const activePath = s.installed_dir || s.install_dir;
           exePathEl.textContent = s.embedded_ready
-            ? 'Gömülü sunucu hazır → ' + s.install_dir
-            : 'Kurulum hedefi: ' + s.install_dir;
+            ? 'Gömülü sunucu hazır · ' + activePath
+            : 'Kurulum hedefi: ' + activePath;
           if (fillForm) {
-            if (s.install_dir) document.getElementById('f-dir').value = s.install_dir;
+            document.getElementById('f-dir').value = s.install_dir || 'C:\\pmsg-server';
             if (s.env_found) {
               if (s.saved_host) document.getElementById('f-host').value = s.saved_host;
               if (s.saved_port) document.getElementById('f-port').value = s.saved_port;

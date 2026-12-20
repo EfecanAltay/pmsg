@@ -56,6 +56,7 @@ struct StatusResponse {
     service_state: String,
     embedded_ready: bool,
     install_dir: String,
+    installed_dir: Option<String>,
     env_found: bool,
     saved_host: Option<String>,
     saved_port: Option<u16>,
@@ -298,14 +299,16 @@ async fn ensure_database_exists(p: &SetupPayload) -> Result<bool, String> {
 #[tauri::command]
 fn get_status() -> StatusResponse {
     let service_state = query_windows_service_state();
-    let install_dir = query_installed_dir().unwrap_or_else(|| PathBuf::from(DEFAULT_INSTALL_DIR));
+    let installed_dir = query_installed_dir();
+    let default_dir = PathBuf::from(DEFAULT_INSTALL_DIR);
 
     let embedded_ready = cfg!(has_embedded_server);
 
     let mut resp = StatusResponse {
         service_state,
         embedded_ready,
-        install_dir: install_dir.display().to_string(),
+        install_dir: default_dir.display().to_string(),
+        installed_dir: installed_dir.as_ref().map(|p| p.display().to_string()),
         env_found: false,
         saved_host: None,
         saved_port: None,
@@ -316,7 +319,14 @@ fn get_status() -> StatusResponse {
         saved_jwt_secret: None,
     };
 
-    let candidates = [install_dir.join(".env"), PathBuf::from("apps/server/.env")];
+    let mut candidates = vec![default_dir.join(".env")];
+    if let Some(dir) = installed_dir {
+        let p = dir.join(".env");
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+    }
+    candidates.push(PathBuf::from("apps/server/.env"));
     for path in candidates {
         if let Ok(content) = std::fs::read_to_string(&path) {
             resp.env_found = true;

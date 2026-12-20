@@ -27,6 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 1. UI kontrol, derleme ve Playwright testleri
   ci-ui:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
@@ -41,35 +42,89 @@ jobs:
       - run: npm install --no-save playwright@1.62.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/ui.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/app/dist
 
-  ci-rust:
+  # 2. pmsg-server (ci-ui'dan bağımsız, paralel çalışır)
+  build-pmsg-server:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm --prefix ui/app ci
-      - run: npm --prefix ui/app run build
       - run: rustup update stable
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
-      - run: cargo test --workspace --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test -p pmsg-core -p pmsg-server --locked
+      - run: cargo clippy -p pmsg-core -p pmsg-server --all-targets --locked -- -D warnings
+      - run: cargo build --release -p pmsg-server --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pmsg-server-bin
+          path: target/release/pmsg-server.exe
 
-  release-version:
-    needs: [ci-ui, ci-rust]
+  # 3. pmsg masaüstü istemcisi (ci-ui sonrası çalışır)
+  build-pmsg:
+    needs: [ci-ui]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/app/dist
+      - run: rustup update stable
+      - run: rustup default stable
+      - run: rustup component add clippy
+      - run: cargo clippy -p pmsg --all-targets --locked -- -D warnings
+      - run: cargo build --release -p pmsg --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pmsg-bin
+          path: |
+            target/release/pmsg.exe
+            target/release/WebView2Loader.dll
+          if-no-files-found: ignore
+
+  # 4. pmsg-server-setup (ci-ui ve build-pmsg-server sonrası çalışır, pmsg-server.exe'yi içine gömer)
+  build-pmsg-server-setup:
+    needs: [ci-ui, build-pmsg-server]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pmsg-server-bin
+          path: target/release
+      - run: rustup update stable
+      - run: rustup default stable
+      - run: rustup component add clippy
+      - name: Clippy & Build pmsg-server-setup (embedded pmsg-server.exe)
+        shell: pwsh
+        env:
+          PMSG_SERVER_BIN: ${{ github.workspace }}\target\release\pmsg-server.exe
+        run: |
+          cargo clippy -p pmsg-server-setup --all-targets --locked -- -D warnings
+          cargo build --release -p pmsg-server-setup --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pmsg-server-setup-bin
+          path: |
+            target/release/pmsg-server-setup.exe
+            target/release/WebView2Loader.dll
+          if-no-files-found: ignore
+
+  # 5. Tüm build'ler geçtikten sonra sürüm artırma ve ayrı release paketlerini yayınlama
+  release:
+    needs: [build-pmsg, build-pmsg-server, build-pmsg-server-setup]
     if: >-
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))) &&
       !contains(github.event.head_commit.message, '[skip ci]')
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.set_version.outputs.version }}
-      tag: ${{ steps.set_version.outputs.tag }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,7 +135,8 @@ jobs:
           node-version: 22
 
       - name: Determine or bump version
-        id: set_version
+        id: ver
+        shell: bash
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
@@ -105,52 +161,52 @@ jobs:
           echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-  release-publish:
-    needs: [release-version]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          ref: ${{ needs.release-version.outputs.tag }}
+          name: pmsg-bin
+          path: staging/pmsg
 
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 22
+          name: pmsg-server-bin
+          path: staging/pmsg-server
 
-      - name: Build UI
-        run: |
-          npm --prefix ui/app ci
-          npm --prefix ui/app run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: pmsg-server-setup-bin
+          path: staging/pmsg-server-setup
 
-      - name: Setup Rust
-        run: |
-          rustup update stable
-          rustup default stable
-
-      - name: Build Windows x64 release binaries
-        run: |
-          cargo build --release -p pmsg-server --locked
-          cargo build --release -p pmsg -p pmsg-server-setup --locked
-
-      - name: Package release archives and checksums
+      - name: Package separate release archives and checksums
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ needs.release-version.outputs.version }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           $out = "release-artifacts"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-          $desktopZip = "$out/pmsg-v$env:RELEASE_VERSION-windows-x64.zip"
+          $pmsgZip = "$out/pmsg-v$env:RELEASE_VERSION-windows-x64.zip"
+          $serverZip = "$out/pmsg-server-v$env:RELEASE_VERSION-windows-x64.zip"
           $setupZip = "$out/pmsg-server-setup-v$env:RELEASE_VERSION-windows-x64.zip"
 
-          $desktopFiles = @('target/release/pmsg.exe', 'LICENSE')
-          $setupFiles = @('target/release/pmsg-server-setup.exe', 'LICENSE')
-          if (Test-Path 'target/release/WebView2Loader.dll') {
-            $desktopFiles += 'target/release/WebView2Loader.dll'
-            $setupFiles += 'target/release/WebView2Loader.dll'
+          $pmsgFiles = @('staging/pmsg/pmsg.exe', 'LICENSE')
+          if (Test-Path 'staging/pmsg/WebView2Loader.dll') {
+            $pmsgFiles += 'staging/pmsg/WebView2Loader.dll'
           }
 
-          Compress-Archive -Path $desktopFiles -DestinationPath $desktopZip
+          $serverFiles = @(
+            'staging/pmsg-server/pmsg-server.exe',
+            'apps/server/.env.example',
+            'apps/server/docker-compose.yml',
+            'LICENSE'
+          )
+
+          $setupFiles = @('staging/pmsg-server-setup/pmsg-server-setup.exe', 'LICENSE')
+          if (Test-Path 'staging/pmsg-server-setup/WebView2Loader.dll') {
+            $setupFiles += 'staging/pmsg-server-setup/WebView2Loader.dll'
+          }
+
+          Compress-Archive -Path $pmsgFiles -DestinationPath $pmsgZip
+          Compress-Archive -Path $serverFiles -DestinationPath $serverZip
           Compress-Archive -Path $setupFiles -DestinationPath $setupZip
 
           $hashes = Get-ChildItem "$out/*.zip" | ForEach-Object {
@@ -162,10 +218,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.release-version.outputs.tag }}
-          name: Piko Messanger ${{ needs.release-version.outputs.tag }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Piko Messanger ${{ steps.ver.outputs.tag }}
           generate_release_notes: true
           files: |
-            release-artifacts/pmsg-v${{ needs.release-version.outputs.version }}-windows-x64.zip
-            release-artifacts/pmsg-server-setup-v${{ needs.release-version.outputs.version }}-windows-x64.zip
+            release-artifacts/pmsg-v${{ steps.ver.outputs.version }}-windows-x64.zip
+            release-artifacts/pmsg-server-v${{ steps.ver.outputs.version }}-windows-x64.zip
+            release-artifacts/pmsg-server-setup-v${{ steps.ver.outputs.version }}-windows-x64.zip
             release-artifacts/SHA256SUMS.txt
