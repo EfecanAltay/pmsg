@@ -1,4 +1,5 @@
 use pmsg_core::{Presence, Style};
+use serde_json::json;
 use sqlx::Row;
 
 use crate::{
@@ -6,10 +7,29 @@ use crate::{
     modules::{
         auth::service::presence_to_str,
         chat::dto::EncryptedMessageDto,
+        notification::service as notify,
         sec::e2ee::{validate_encrypted_envelope, DEFAULT_E2EE_ALGORITHM},
     },
     state::AppState,
 };
+
+async fn ensure_mutual_contacts(state: &AppState, a: i64, b: i64) -> AppResult<()> {
+    let ok: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM contacts WHERE owner_id = $1 AND peer_id = $2",
+    )
+    .bind(a)
+    .bind(b)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if ok.is_none() {
+        return Err(AppError::BadRequest(
+            "Mesajlaşabilmek için karşı kullanıcının arkadaşlık isteğinizi onaylaması gerekir."
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 fn style_to_str(s: &Style) -> &'static str {
     match s {
@@ -67,6 +87,7 @@ pub async fn save_encrypted_message(
             "Kendinize mesaj gönderemezsiniz.".into(),
         ));
     }
+    ensure_mutual_contacts(state, input.sender_id, input.receiver_id).await?;
     validate_encrypted_envelope(&input.ciphertext, &input.iv, &input.algorithm)?;
 
     let row = sqlx::query(
@@ -86,7 +107,17 @@ pub async fn save_encrypted_message(
     .fetch_one(&state.db)
     .await?;
 
-    Ok(map_message_row(&row)?)
+    let msg = map_message_row(&row)?;
+    let _ = notify::notify_user(
+        state,
+        input.receiver_id,
+        "chat:message",
+        "Yeni şifreli mesaj",
+        "Yeni bir mesaj aldınız.",
+        json!({ "message_id": msg.id, "sender_id": input.sender_id }),
+    )
+    .await;
+    Ok(msg)
 }
 
 pub async fn save_nudge(
@@ -99,6 +130,7 @@ pub async fn save_nudge(
             "Kendinize titreşim gönderemezsiniz.".into(),
         ));
     }
+    ensure_mutual_contacts(state, sender_id, receiver_id).await?;
     let row = sqlx::query(
         "INSERT INTO messages
             (sender_id, receiver_id, ciphertext, iv, algorithm, sender_key_version, receiver_key_version, nudge, style)
@@ -111,7 +143,17 @@ pub async fn save_nudge(
     .fetch_one(&state.db)
     .await?;
 
-    Ok(map_message_row(&row)?)
+    let msg = map_message_row(&row)?;
+    let _ = notify::notify_user(
+        state,
+        receiver_id,
+        "chat:nudge",
+        "Titreşim aldınız",
+        "Bir kişi size titreşim gönderdi.",
+        json!({ "message_id": msg.id, "sender_id": sender_id }),
+    )
+    .await;
+    Ok(msg)
 }
 
 pub async fn list_messages(

@@ -4,17 +4,29 @@ import type { Person } from '../../types';
 
 export interface ChatHeaderProps {
   person: Person;
+  onBack?: () => void;
   onPreviewFeature: (feature: string) => void;
   onChatMenu: (anchor: HTMLButtonElement) => void;
 }
 
 export function ChatHeader({
   person,
+  onBack,
   onPreviewFeature,
   onChatMenu,
 }: ChatHeaderProps) {
   return (
     <p-chat-header>
+      {onBack && (
+        <Button
+          title="Kişi listesine dön"
+          aria-label="Kişi listesine dön"
+          onClick={onBack}
+          style={{ width: 'auto', padding: '0 8px', fontSize: 12 }}
+        >
+          ←
+        </Button>
+      )}
       <div className="stack">
         <strong className="chat-name">
           <PresenceOrb status={person.status} />

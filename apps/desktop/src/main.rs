@@ -30,21 +30,35 @@ fn dispatch(app: AppHandle, state: State<'_, Shared>, action: Action) -> Result<
 
 // WebView2 window creation must run outside a synchronous Windows command.
 #[tauri::command]
-async fn open_chat(app: AppHandle, state: State<'_, Shared>, peer: u32) -> Result<(), String> {
-    let name = state
-        .lock()
-        .map_err(|_| "Oturum okunamadı.")?
-        .person(peer)?
-        .name
-        .clone();
+async fn open_chat(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    peer: u32,
+    name: Option<String>,
+    mode: Option<String>,
+) -> Result<(), String> {
+    let display_name = match name {
+        Some(n) if !n.trim().is_empty() => n,
+        _ => state
+            .lock()
+            .map_err(|_| "Oturum okunamadı.")?
+            .person(peer)?
+            .name
+            .clone(),
+    };
     let label = format!("chat-{peer}");
     if let Some(w) = app.get_webview_window(&label) {
         w.unminimize().map_err(|e| e.to_string())?;
         return w.set_focus().map_err(|e| e.to_string());
     }
-    let url = WebviewUrl::App("index.html".into());
+    let page = if mode.as_deref() == Some("server") {
+        format!("index.html?mode=server&peer={peer}")
+    } else {
+        "index.html".to_string()
+    };
+    let url = WebviewUrl::App(page.into());
     let builder = WebviewWindowBuilder::new(&app, label, url)
-        .title(format!("{name} • Piko Messanger"))
+        .title(format!("{display_name} • Piko Messanger"))
         .decorations(false)
         .inner_size(690., 640.)
         .min_inner_size(388., 400.);

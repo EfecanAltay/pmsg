@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, patch, put},
+    routing::{get, patch, post, put},
     Json, Router,
 };
 
@@ -11,9 +11,9 @@ use crate::{
         sec::extractor::AuthUser,
         user::{
             dto::{
-                AddContactRequest, ContactItem, KeyBackupResponse, PublicKeyResponse, PublicUser,
-                SearchQuery, UpdateContactRequest, UpdateProfileRequest, UpsertKeyBundleRequest,
-                UserProfile,
+                AddContactRequest, ContactItem, ContactRequestItem, ContactRequestListResponse,
+                KeyBackupResponse, PublicKeyResponse, PublicUser, SearchQuery,
+                UpdateContactRequest, UpdateProfileRequest, UpsertKeyBundleRequest, UserProfile,
             },
             service,
         },
@@ -27,10 +27,19 @@ pub fn router() -> Router<AppState> {
         .route("/me/keys", put(upsert_my_keys))
         .route("/me/key-backup", get(get_my_key_backup))
         .route("/search", get(search_users))
-        .route("/contacts", get(list_contacts).post(add_contact))
+        .route("/contacts", get(list_contacts).post(send_contact_request))
         .route(
             "/contacts/{peer_id}",
             patch(update_contact).delete(remove_contact),
+        )
+        .route("/contact-requests", get(list_contact_requests))
+        .route(
+            "/contact-requests/{request_id}/accept",
+            post(accept_contact_request),
+        )
+        .route(
+            "/contact-requests/{request_id}/reject",
+            post(reject_contact_request),
         )
         .route("/{id}", get(get_public_user))
         .route("/{id}/keys", get(get_user_public_key))
@@ -78,13 +87,41 @@ async fn list_contacts(
     Ok(Json(service::list_contacts(&state, auth.user_id).await?))
 }
 
-async fn add_contact(
+async fn send_contact_request(
     State(state): State<AppState>,
     auth: AuthUser,
     Json(req): Json<AddContactRequest>,
-) -> AppResult<(StatusCode, Json<ContactItem>)> {
-    let contact = service::add_contact(&state, auth.user_id, req).await?;
-    Ok((StatusCode::CREATED, Json(contact)))
+) -> AppResult<(StatusCode, Json<ContactRequestItem>)> {
+    let created = service::send_contact_request(&state, auth.user_id, req).await?;
+    Ok((StatusCode::ACCEPTED, Json(created)))
+}
+
+async fn list_contact_requests(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<ContactRequestListResponse>> {
+    Ok(Json(
+        service::list_contact_requests(&state, auth.user_id).await?,
+    ))
+}
+
+async fn accept_contact_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(request_id): Path<i64>,
+) -> AppResult<Json<ContactItem>> {
+    Ok(Json(
+        service::accept_contact_request(&state, auth.user_id, request_id).await?,
+    ))
+}
+
+async fn reject_contact_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(request_id): Path<i64>,
+) -> AppResult<StatusCode> {
+    service::reject_contact_request(&state, auth.user_id, request_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn update_contact(

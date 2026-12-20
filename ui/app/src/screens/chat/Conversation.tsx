@@ -24,6 +24,7 @@ export interface ConversationProps {
   onFile: (image: boolean) => void;
   onPreviewFeature: (feature: string) => void;
   onChatMenu: (anchor: HTMLButtonElement) => void;
+  onBack?: () => void;
   onPersonInfo: () => void;
   onEditProfile: () => void;
 }
@@ -48,6 +49,7 @@ export const Conversation = forwardRef<HTMLTextAreaElement, ConversationProps>(
       onFile,
       onPreviewFeature,
       onChatMenu,
+      onBack,
       onPersonInfo,
       onEditProfile,
     },
@@ -57,6 +59,7 @@ export const Conversation = forwardRef<HTMLTextAreaElement, ConversationProps>(
       <p-conversation>
         <ChatHeader
           person={person}
+          onBack={onBack}
           onPreviewFeature={onPreviewFeature}
           onChatMenu={onChatMenu}
         />

@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use pmsg_core::Presence;
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +60,23 @@ pub struct AddContactRequest {
 pub struct UpdateContactRequest {
     pub favorite: Option<bool>,
     pub nickname: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContactRequestItem {
+    pub id: i64,
+    pub requester: PublicUser,
+    pub target: PublicUser,
+    pub favorite: bool,
+    pub nickname: Option<String>,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContactRequestListResponse {
+    pub incoming: Vec<ContactRequestItem>,
+    pub outgoing: Vec<ContactRequestItem>,
 }
 
 #[derive(Debug, Deserialize)]

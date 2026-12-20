@@ -8,6 +8,7 @@ pub struct AppState {
     pub db: PgPool,
     pub config: Arc<Config>,
     pub hub: ConnectionHub,
+    pub notify_hub: ConnectionHub,
 }
 
 impl AppState {
@@ -16,6 +17,7 @@ impl AppState {
             db,
             config: Arc::new(config),
             hub: ConnectionHub::new(),
+            notify_hub: ConnectionHub::new(),
         }
     }
 }

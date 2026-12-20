@@ -139,12 +139,14 @@ export interface RosterProps {
   me: Person;
   people: Person[];
   filter: ListFilter;
+  pendingRequestCount?: number;
   onQueryChange: (query: string) => void;
   onFold: (name: string) => void;
   onOpen: (peerId: number) => void;
   onEditProfile: () => void;
   onStatusMenu: (anchor: HTMLButtonElement) => void;
   onAddContact: () => void;
+  onOpenRequests?: () => void;
   onListMenu: (anchor: HTMLButtonElement) => void;
   onSettings: () => void;
 }
@@ -153,12 +155,14 @@ export function Roster({
   me,
   people,
   filter,
+  pendingRequestCount = 0,
   onQueryChange,
   onFold,
   onOpen,
   onEditProfile,
   onStatusMenu,
   onAddContact,
+  onOpenRequests,
   onListMenu,
   onSettings,
 }: RosterProps) {
@@ -203,6 +207,18 @@ export function Roster({
         >
           Kişi ekle
         </Button>
+        {onOpenRequests && (
+          <Button
+            title="Arkadaşlık istekleri"
+            aria-label="Arkadaşlık istekleri"
+            onClick={onOpenRequests}
+          >
+            İstekler
+            {pendingRequestCount > 0 && (
+              <span className="roster-req-badge">{pendingRequestCount}</span>
+            )}
+          </Button>
+        )}
         <Button
           title="Ayarlar"
           aria-label="Ayarlar"

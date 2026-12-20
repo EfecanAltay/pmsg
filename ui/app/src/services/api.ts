@@ -29,6 +29,36 @@ export interface ServerContactItem extends ServerPublicUser {
   nickname: string | null;
 }
 
+export interface ServerContactRequest {
+  id: number;
+  requester: ServerPublicUser;
+  target: ServerPublicUser;
+  favorite: boolean;
+  nickname: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface ServerContactRequestList {
+  incoming: ServerContactRequest[];
+  outgoing: ServerContactRequest[];
+}
+
+export interface ServerNotificationItem {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  payload: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface ServerNotificationList {
+  unread_count: number;
+  items: ServerNotificationItem[];
+}
+
 export interface ServerAuthResponse {
   access_token: string;
   refresh_token: string;
@@ -305,15 +335,32 @@ export const userApi = {
     return request<ServerContactItem[]>('/api/users/contacts');
   },
 
-  addContact(payload: {
+  sendContactRequest(payload: {
     peer_id?: number;
     identity?: string;
     favorite?: boolean;
     nickname?: string;
-  }): Promise<ServerContactItem> {
-    return request<ServerContactItem>('/api/users/contacts', {
+  }): Promise<ServerContactRequest> {
+    return request<ServerContactRequest>('/api/users/contacts', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  listContactRequests(): Promise<ServerContactRequestList> {
+    return request<ServerContactRequestList>('/api/users/contact-requests');
+  },
+
+  acceptContactRequest(requestId: number): Promise<ServerContactItem> {
+    return request<ServerContactItem>(
+      `/api/users/contact-requests/${requestId}/accept`,
+      { method: 'POST' },
+    );
+  },
+
+  rejectContactRequest(requestId: number): Promise<void> {
+    return request<void>(`/api/users/contact-requests/${requestId}/reject`, {
+      method: 'POST',
     });
   },
 
@@ -370,6 +417,24 @@ export const chatApi = {
   clearMessages(peerId: number): Promise<void> {
     return request<void>(`/api/chat/messages/${peerId}`, {
       method: 'DELETE',
+    });
+  },
+};
+
+export const notificationApi = {
+  list(): Promise<ServerNotificationList> {
+    return request<ServerNotificationList>('/api/notifications');
+  },
+
+  markRead(id: number): Promise<void> {
+    return request<void>(`/api/notifications/${id}/read`, {
+      method: 'PATCH',
+    });
+  },
+
+  markAllRead(): Promise<void> {
+    return request<void>('/api/notifications/read-all', {
+      method: 'POST',
     });
   },
 };

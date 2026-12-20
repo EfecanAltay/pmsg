@@ -10,6 +10,11 @@ export const peerId: number | null = current?.label.startsWith('chat-')
   ? Number(current.label.slice(5))
   : null;
 
+export const windowMode: 'guest' | 'server' =
+  new URLSearchParams(window.location.search).get('mode') === 'server'
+    ? 'server'
+    : 'guest';
+
 let demo: Session | null = null;
 
 function ensureDemo(): Session {
@@ -91,9 +96,16 @@ export async function dispatch(action: Action): Promise<Session> {
   return structuredClone(state);
 }
 
-export async function openChat(peer: number): Promise<void> {
+export async function openChat(
+  peer: number,
+  opts?: { name?: string; mode?: 'guest' | 'server' },
+): Promise<void> {
   if (!tauri) return;
-  await tauri.core.invoke('open_chat', { peer });
+  await tauri.core.invoke('open_chat', {
+    peer,
+    name: opts?.name ?? null,
+    mode: opts?.mode ?? null,
+  });
 }
 
 export async function listen(

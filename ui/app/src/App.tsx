@@ -17,6 +17,7 @@ import {
   type RegisterFormValues,
 } from './screens/auth/RegisterModal';
 import { Conversation } from './screens/chat/Conversation';
+import { ContactRequestsScreen } from './screens/roster/ContactRequestsScreen';
 import { Roster } from './screens/roster/Contacts';
 import {
   loadNetworkSettings,
@@ -39,6 +40,7 @@ import {
   ensureIdentityKeys,
   type ClientIdentityKeys,
 } from './services/e2ee';
+import { NotificationSocketClient } from './services/notifications';
 import { ChatSocketClient } from './services/socket';
 import {
   dispatch,
@@ -48,6 +50,7 @@ import {
   openChat,
   peerId,
   snapshot,
+  windowMode,
 } from './bridge';
 import {
   createAddContactModal,
@@ -167,7 +170,14 @@ export function App() {
   const [networkSettings, setNetworkSettings] = useState<NetworkSettings>(() =>
     loadNetworkSettings(),
   );
-  const [sessionMode, setSessionMode] = useState<ActiveSessionMode>('guest');
+  const [sessionMode, setSessionMode] = useState<ActiveSessionMode>(
+    () => windowMode,
+  );
+  const [rosterView, setRosterView] = useState<'contacts' | 'requests'>(
+    'contacts',
+  );
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+  const [requestsRefreshSignal, setRequestsRefreshSignal] = useState(0);
   const [signedIn, setSignedIn] = useState<boolean>(() => peerId !== null);
   const [session, setSession] = useState<Session | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -196,11 +206,12 @@ export function App() {
   const findInputRef = useRef<HTMLInputElement | null>(null);
 
   const sessionRef = useRef<Session | null>(null);
-  const sessionModeRef = useRef<ActiveSessionMode>('guest');
+  const sessionModeRef = useRef<ActiveSessionMode>(windowMode);
   const postingRef = useRef(false);
 
   // Server mode runtime refs
   const socketRef = useRef<ChatSocketClient | null>(null);
+  const notifySocketRef = useRef<NotificationSocketClient | null>(null);
   const myKeysRef = useRef<ClientIdentityKeys | null>(null);
   const myKeyVersionRef = useRef<number>(1);
   const peerKeysRef = useRef<Map<number, ServerPublicKeyResponse>>(new Map());
@@ -338,6 +349,14 @@ export function App() {
       const people = contacts.map(mapContactToPerson);
       const firstPeer = people[0]?.id ?? null;
 
+      try {
+        const reqs = await userApi.listContactRequests();
+        setPendingRequestCount(reqs.incoming.length);
+      } catch {
+        setPendingRequestCount(0);
+      }
+      setRosterView('contacts');
+
       peerKeysRef.current.clear();
       loadedHistoryPeersRef.current.clear();
 
@@ -387,6 +406,35 @@ export function App() {
         onError: (msg) => report(msg),
       });
 
+      notifySocketRef.current?.disconnect();
+      const notifySock = new NotificationSocketClient();
+      notifySocketRef.current = notifySock;
+      notifySock.connect({
+        onNotification: async (item) => {
+          overlayRef.current?.notice(`${item.title}: ${item.body}`);
+          if (item.kind.startsWith('contact_request:')) {
+            setRequestsRefreshSignal((v) => v + 1);
+            try {
+              const reqs = await userApi.listContactRequests();
+              setPendingRequestCount(reqs.incoming.length);
+            } catch {
+              // Ignore transient errors.
+            }
+          }
+          if (item.kind === 'contact_request:accepted') {
+            try {
+              const latest = await userApi.listContacts();
+              mutateServerSession((prev) => ({
+                ...prev,
+                people: latest.map(mapContactToPerson),
+              }));
+            } catch {
+              // Ignore transient refresh errors.
+            }
+          }
+        },
+      });
+
       if (firstPeer !== null) {
         await loadPeerHistory(firstPeer);
       }
@@ -432,14 +480,14 @@ export function App() {
           break;
         }
         case 'add': {
-          const added = await userApi.addContact({
+          const req = await userApi.sendContactRequest({
             identity: action.name,
             favorite: action.favorite,
           });
-          mutateServerSession((prev) => ({
-            ...prev,
-            people: [...prev.people, mapContactToPerson(added)],
-          }));
+          setRequestsRefreshSignal((v) => v + 1);
+          overlayRef.current?.notice(
+            `${req.target.name} kullanıcısına arkadaşlık isteği gönderildi. Onaylandığında listenize eklenecek.`,
+          );
           break;
         }
         case 'favorite': {
@@ -518,6 +566,75 @@ export function App() {
     let unlisten: (() => void) | undefined;
 
     async function start() {
+      if (peerId !== null && windowMode === 'server') {
+        const [me, contacts] = await Promise.all([
+          userApi.getMe(),
+          userApi.listContacts(),
+        ]);
+        if (cancelled) return;
+        const keys = await ensureIdentityKeys(me.id);
+        myKeysRef.current = keys;
+        let people = contacts.map(mapContactToPerson);
+        if (!people.some((p) => p.id === peerId)) {
+          const peer = await userApi.getPublicUser(peerId);
+          people = [
+            ...people,
+            {
+              id: peer.id,
+              name: peer.name,
+              mood: peer.mood,
+              status: peer.status,
+              pic: peer.pic,
+              favorite: false,
+            },
+          ];
+        }
+        const serverSession: Session = {
+          revision: 1,
+          me: {
+            id: me.id,
+            name: me.name,
+            mood: me.mood,
+            status: me.status,
+            pic: me.pic,
+            favorite: false,
+          },
+          people,
+          messages: [],
+          settings: DEFAULT_SETTINGS,
+        };
+        sessionModeRef.current = 'server';
+        setSessionMode('server');
+        applySession(serverSession, true);
+
+        const sock = new ChatSocketClient();
+        socketRef.current = sock;
+        sock.connect({
+          onMessage: async (encryptedMsg) => {
+            const meId = sessionRef.current?.me.id;
+            if (!meId) return;
+            const decoded = await decryptServerMessage(encryptedMsg, meId);
+            mutateServerSession((prev) => ({
+              ...prev,
+              messages: [...prev.messages, decoded],
+            }));
+          },
+          onPresence: (userId, status) => {
+            mutateServerSession((prev) => ({
+              ...prev,
+              me: prev.me.id === userId ? { ...prev.me, status } : prev.me,
+              people: prev.people.map((p) =>
+                p.id === userId ? { ...p, status } : p,
+              ),
+            }));
+          },
+          onError: (msg) => report(msg),
+        });
+
+        await loadPeerHistory(peerId);
+        return;
+      }
+
       const stop = await listen(async (rev) => {
         if (cancelled || sessionModeRef.current !== 'guest') return;
         if (rev > (sessionRef.current?.revision ?? -1)) {
@@ -541,8 +658,15 @@ export function App() {
       cancelled = true;
       unlisten?.();
       socketRef.current?.disconnect();
+      notifySocketRef.current?.disconnect();
     };
-  }, [applySession, report]);
+  }, [
+    applySession,
+    decryptServerMessage,
+    loadPeerHistory,
+    mutateServerSession,
+    report,
+  ]);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -579,8 +703,12 @@ export function App() {
     async (peer: number) => {
       setFilter((prev) => ({ ...prev, selected: peer }));
       setChatQuery(null);
-      if (native && sessionModeRef.current === 'guest') {
-        await openChat(peer).catch(report);
+      if (native) {
+        const target = sessionRef.current?.people.find((p) => p.id === peer);
+        await openChat(peer, {
+          name: target?.name,
+          mode: sessionModeRef.current,
+        }).catch(report);
         return;
       }
       setChatHidden(false);
@@ -700,6 +828,8 @@ export function App() {
     if (sessionModeRef.current === 'server') {
       socketRef.current?.disconnect();
       socketRef.current = null;
+      notifySocketRef.current?.disconnect();
+      notifySocketRef.current = null;
       clearSharedKeyCache();
       peerKeysRef.current.clear();
       loadedHistoryPeersRef.current.clear();
@@ -710,6 +840,8 @@ export function App() {
       }
       sessionModeRef.current = 'guest';
       setSessionMode('guest');
+      setRosterView('contacts');
+      setPendingRequestCount(0);
       try {
         applySession(await snapshot(), true);
       } catch {
@@ -837,9 +969,23 @@ export function App() {
     [handleOpenNetworkSettings, handleRegisterSubmit],
   );
 
+  const handleOpenRequests = useCallback(() => {
+    setRosterView('requests');
+    setRequestsRefreshSignal((v) => v + 1);
+  }, []);
+
   const handleListMenu = useCallback(
     (anchor: HTMLButtonElement) => {
       overlayRef.current?.openMenu(anchor, [
+        ...(sessionMode === 'server'
+          ? [
+              {
+                label: 'Arkadaşlık istekleri',
+                icon: 'add' as const,
+                onSelect: handleOpenRequests,
+              },
+            ]
+          : []),
         {
           label: filter.online
             ? 'Çevrimdışı kişileri göster'
@@ -858,7 +1004,7 @@ export function App() {
         },
       ]);
     },
-    [filter.online, filter.sort],
+    [filter.online, filter.sort, handleOpenRequests, sessionMode],
   );
 
   const handleEmojiMenu = useCallback(
@@ -1004,33 +1150,57 @@ export function App() {
               <PikoWindow
                 id="roster"
                 title={
-                  sessionMode === 'guest'
-                    ? 'Piko Messanger · Demo'
-                    : 'Piko Messanger'
+                  rosterView === 'requests'
+                    ? 'Arkadaşlık İstekleri'
+                    : sessionMode === 'guest'
+                      ? 'Piko Messanger · Demo'
+                      : 'Piko Messanger'
                 }
                 hidden={rosterHidden}
                 maximized={rosterMax}
                 onControl={(key) => handleWindowControl('roster', key)}
               >
-                <Roster
-                  me={session.me}
-                  people={session.people}
-                  filter={filter}
-                  onQueryChange={(query) =>
-                    setFilter((prev) => ({ ...prev, query }))
-                  }
-                  onFold={handleFold}
-                  onOpen={handleOpenPeer}
-                  onEditProfile={() =>
-                    setModal(createProfileModal(session.me, change))
-                  }
-                  onStatusMenu={handleStatusMenu}
-                  onAddContact={handleOpenAddContact}
-                  onListMenu={handleListMenu}
-                  onSettings={() =>
-                    setModal(createSettingsModal(session.settings, change))
-                  }
-                />
+                {rosterView === 'requests' && sessionMode === 'server' ? (
+                  <ContactRequestsScreen
+                    refreshSignal={requestsRefreshSignal}
+                    onBack={() => setRosterView('contacts')}
+                    onAddContact={handleOpenAddContact}
+                    onAccepted={(added) => {
+                      mutateServerSession((prev) => ({
+                        ...prev,
+                        people: prev.people.some((p) => p.id === added.id)
+                          ? prev.people
+                          : [...prev.people, mapContactToPerson(added)],
+                      }));
+                    }}
+                    onCountsChange={setPendingRequestCount}
+                    onNotice={(msg) => overlayRef.current?.notice(msg)}
+                  />
+                ) : (
+                  <Roster
+                    me={session.me}
+                    people={session.people}
+                    filter={filter}
+                    pendingRequestCount={pendingRequestCount}
+                    onQueryChange={(query) =>
+                      setFilter((prev) => ({ ...prev, query }))
+                    }
+                    onFold={handleFold}
+                    onOpen={handleOpenPeer}
+                    onEditProfile={() =>
+                      setModal(createProfileModal(session.me, change))
+                    }
+                    onStatusMenu={handleStatusMenu}
+                    onAddContact={handleOpenAddContact}
+                    onOpenRequests={
+                      sessionMode === 'server' ? handleOpenRequests : undefined
+                    }
+                    onListMenu={handleListMenu}
+                    onSettings={() =>
+                      setModal(createSettingsModal(session.settings, change))
+                    }
+                  />
+                )}
               </PikoWindow>
             )}
 

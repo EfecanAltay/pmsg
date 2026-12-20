@@ -9,7 +9,10 @@ use std::time::Duration;
 use axum::http::{header, HeaderValue, Method};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use tokio::net::TcpListener;
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    trace::TraceLayer,
+};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{config::Config, state::AppState};
@@ -58,19 +61,39 @@ async fn main() {
     };
 
     let addr = config.server_addr.clone();
-    let cors_origin = config
-        .cors_origin
-        .parse::<HeaderValue>()
-        .unwrap_or_else(|_| HeaderValue::from_static("http://127.0.0.1:5173"));
+    let cors_allow_origin = if config.cors_origin.trim() == "*" {
+        AllowOrigin::any()
+    } else {
+        let mut origins: Vec<HeaderValue> = config
+            .cors_origin
+            .split(',')
+            .filter_map(|o| o.trim().parse::<HeaderValue>().ok())
+            .collect();
+        for desktop_origin in [
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ] {
+            if let Ok(val) = desktop_origin.parse::<HeaderValue>() {
+                if !origins.contains(&val) {
+                    origins.push(val);
+                }
+            }
+        }
+        AllowOrigin::list(origins)
+    };
 
     let cors = CorsLayer::new()
-        .allow_origin(cors_origin)
+        .allow_origin(cors_allow_origin)
         .allow_methods([
             Method::GET,
             Method::POST,
             Method::PATCH,
             Method::PUT,
             Method::DELETE,
+            Method::OPTIONS,
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
 

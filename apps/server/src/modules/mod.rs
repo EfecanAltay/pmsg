@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod chat;
+pub mod notification;
 pub mod sec;
 pub mod user;
 
@@ -20,5 +21,7 @@ pub fn router() -> Router<AppState> {
         .nest("/api/auth", auth::routes::router())
         .nest("/api/users", user::routes::router())
         .nest("/api/chat", chat::routes::router())
+        .nest("/api/notifications", notification::routes::router())
         .route("/ws", get(chat::ws::ws_handler))
+        .route("/ws/notifications", get(notification::ws::ws_handler))
 }
