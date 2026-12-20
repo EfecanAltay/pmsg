@@ -1,6 +1,6 @@
 {
   "name": "@pmsg/app",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Piko Messanger React + TypeScript application",
   "private": true,
   "license": "MIT",
