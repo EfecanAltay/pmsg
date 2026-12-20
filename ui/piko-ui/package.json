@@ -1,6 +1,6 @@
 {
   "name": "@pmsg/piko-ui",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Piko Messanger React + TypeScript UI Library",
   "private": true,
   "license": "MIT",
