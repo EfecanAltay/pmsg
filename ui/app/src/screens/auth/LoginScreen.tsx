@@ -27,6 +27,7 @@ export interface LoginScreenProps {
   initialValues?: Partial<LoginCredentials>;
   networkSummary?: string;
   onSignIn: (credentials: LoginCredentials) => void | Promise<void>;
+  onGuestSignIn: () => void;
   onStatusMenu: (
     anchor: HTMLButtonElement,
     current: Presence,
@@ -40,6 +41,7 @@ export function LoginScreen({
   initialValues,
   networkSummary,
   onSignIn,
+  onGuestSignIn,
   onStatusMenu,
   onOpenNetworkSettings,
   onLinkClick,
@@ -215,6 +217,13 @@ export function LoginScreen({
             <div className="login-submit">
               <Button type="submit" variant="primary">
                 Oturum Aç
+              </Button>
+              <Button
+                variant="secondary"
+                className="login-guest-btn"
+                onClick={onGuestSignIn}
+              >
+                Demo olarak gir
               </Button>
             </div>
           </form>

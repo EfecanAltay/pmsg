@@ -1,7 +1,4 @@
-export type ConnectionMode = 'demo' | 'server';
-
 export interface NetworkSettings {
-  mode: ConnectionMode;
   serverUrl: string;
   wsUrl: string;
   e2ee: boolean;
@@ -12,7 +9,6 @@ export interface NetworkSettings {
 const NETWORK_STORAGE_KEY = 'pmsg.network';
 
 export const DEFAULT_NETWORK_SETTINGS: NetworkSettings = {
-  mode: 'demo',
   serverUrl: 'http://127.0.0.1:8080',
   wsUrl: '',
   e2ee: true,
@@ -42,7 +38,6 @@ export function loadNetworkSettings(): NetworkSettings {
     if (!raw) return { ...DEFAULT_NETWORK_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<NetworkSettings>;
     return {
-      mode: parsed.mode === 'server' ? 'server' : 'demo',
       serverUrl:
         typeof parsed.serverUrl === 'string' && parsed.serverUrl.trim()
           ? parsed.serverUrl.trim()

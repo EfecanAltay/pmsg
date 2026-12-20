@@ -12,6 +12,10 @@ import {
   type LoginCredentials,
 } from './screens/auth/LoginScreen';
 import { createNetworkSettingsModal } from './screens/auth/NetworkSettingsModal';
+import {
+  createRegisterModal,
+  type RegisterFormValues,
+} from './screens/auth/RegisterModal';
 import { Conversation } from './screens/chat/Conversation';
 import { Roster } from './screens/roster/Contacts';
 import {
@@ -19,6 +23,23 @@ import {
   saveNetworkSettings,
   type NetworkSettings,
 } from './network';
+import {
+  authApi,
+  chatApi,
+  userApi,
+  type ServerAuthResponse,
+  type ServerContactItem,
+  type ServerEncryptedMessage,
+  type ServerPublicKeyResponse,
+} from './services/api';
+import {
+  clearSharedKeyCache,
+  decryptMessage,
+  encryptMessage,
+  ensureIdentityKeys,
+  type ClientIdentityKeys,
+} from './services/e2ee';
+import { ChatSocketClient } from './services/socket';
 import {
   dispatch,
   listen,
@@ -36,7 +57,15 @@ import {
   createSettingsModal,
   useFilePicker,
 } from './forms';
-import type { Action, Draft, ListFilter, Session } from './types';
+import type {
+  Action,
+  Draft,
+  ListFilter,
+  Message,
+  Person,
+  Session,
+  Settings,
+} from './types';
 
 const EMOJIS = [
   '😊',
@@ -70,7 +99,15 @@ const TEXT_STYLES: Record<MessageStyle, string> = {
 };
 
 const EMPTY_DRAFT: Draft = { text: '', style: 'normal' };
+const DEFAULT_SETTINGS: Settings = {
+  motion: true,
+  timestamps: true,
+  enter: true,
+  theme: 'ocean',
+};
 const LOGIN_STORAGE_KEY = 'pmsg.login';
+
+type ActiveSessionMode = 'guest' | 'server';
 
 function loadSavedLogin(): Partial<LoginCredentials> | undefined {
   try {
@@ -104,16 +141,23 @@ function saveLoginPrefs(creds: LoginCredentials): void {
   }
 }
 
-function displayNameFromIdentity(identity: string): string {
-  const base = identity.includes('@') ? identity.split('@')[0] : identity;
-  return base.trim().slice(0, 40);
-}
-
-function clock(): string {
-  return new Date().toLocaleTimeString('tr-TR', {
+function clock(iso?: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  return d.toLocaleTimeString('tr-TR', {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function mapContactToPerson(c: ServerContactItem): Person {
+  return {
+    id: c.id,
+    name: c.nickname || c.name,
+    mood: c.mood,
+    status: c.status,
+    pic: c.pic,
+    favorite: c.favorite,
+  };
 }
 
 export function App() {
@@ -123,13 +167,8 @@ export function App() {
   const [networkSettings, setNetworkSettings] = useState<NetworkSettings>(() =>
     loadNetworkSettings(),
   );
-  const [signedIn, setSignedIn] = useState<boolean>(
-    () =>
-      peerId !== null ||
-      Boolean(
-        savedLogin?.autoSignIn && savedLogin?.identity && savedLogin?.password,
-      ),
-  );
+  const [sessionMode, setSessionMode] = useState<ActiveSessionMode>('guest');
+  const [signedIn, setSignedIn] = useState<boolean>(() => peerId !== null);
   const [session, setSession] = useState<Session | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalConfig | null>(null);
@@ -157,7 +196,15 @@ export function App() {
   const findInputRef = useRef<HTMLInputElement | null>(null);
 
   const sessionRef = useRef<Session | null>(null);
+  const sessionModeRef = useRef<ActiveSessionMode>('guest');
   const postingRef = useRef(false);
+
+  // Server mode runtime refs
+  const socketRef = useRef<ChatSocketClient | null>(null);
+  const myKeysRef = useRef<ClientIdentityKeys | null>(null);
+  const myKeyVersionRef = useRef<number>(1);
+  const peerKeysRef = useRef<Map<number, ServerPublicKeyResponse>>(new Map());
+  const loadedHistoryPeersRef = useRef<Set<number>>(new Set());
 
   const showRoster = !peerId;
   const showChat = !native || peerId !== null;
@@ -169,8 +216,12 @@ export function App() {
 
   const pickFile = useFilePicker(setModal);
 
-  const applySession = useCallback((next: Session) => {
-    if (sessionRef.current && next.revision <= sessionRef.current.revision) {
+  const applySession = useCallback((next: Session, force = false) => {
+    if (
+      !force &&
+      sessionRef.current &&
+      next.revision <= sessionRef.current.revision
+    ) {
       return;
     }
     sessionRef.current = next;
@@ -178,15 +229,284 @@ export function App() {
     setSession(next);
   }, []);
 
+  const mutateServerSession = useCallback(
+    (updater: (prev: Session) => Session) => {
+      const prev = sessionRef.current;
+      if (!prev) return;
+      const next = updater(prev);
+      const stamped = { ...next, revision: prev.revision + 1 };
+      applySession(stamped, true);
+    },
+    [applySession],
+  );
+
   const report = useCallback((error: unknown) => {
     overlayRef.current?.notice(String(error));
   }, []);
 
+  const getPeerPublicKey = useCallback(
+    async (targetPeerId: number): Promise<ServerPublicKeyResponse | null> => {
+      const cached = peerKeysRef.current.get(targetPeerId);
+      if (cached) return cached;
+      try {
+        const key = await userApi.getUserPublicKey(targetPeerId);
+        peerKeysRef.current.set(targetPeerId, key);
+        return key;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const decryptServerMessage = useCallback(
+    async (msg: ServerEncryptedMessage, myUserId: number): Promise<Message> => {
+      const mine = msg.sender_id === myUserId;
+      const otherPeerId = mine ? msg.receiver_id : msg.sender_id;
+      let text = '';
+      if (!msg.nudge) {
+        const myKeys = myKeysRef.current;
+        const peerKey = await getPeerPublicKey(otherPeerId);
+        if (myKeys && peerKey && msg.ciphertext && msg.iv) {
+          text = await decryptMessage(
+            myKeys.privateKey,
+            peerKey.public_key,
+            msg.ciphertext,
+            msg.iv,
+          );
+        } else {
+          text = '[Şifreli mesaj — anahtar bekleniyor]';
+        }
+      }
+      return {
+        peer: otherPeerId,
+        mine,
+        text,
+        time: clock(msg.created_at),
+        nudge: msg.nudge,
+        style: msg.style,
+      };
+    },
+    [getPeerPublicKey],
+  );
+
+  const loadPeerHistory = useCallback(
+    async (targetPeerId: number) => {
+      if (
+        sessionModeRef.current !== 'server' ||
+        loadedHistoryPeersRef.current.has(targetPeerId)
+      ) {
+        return;
+      }
+      const myUserId = sessionRef.current?.me.id;
+      if (!myUserId) return;
+      loadedHistoryPeersRef.current.add(targetPeerId);
+      try {
+        const encrypted = await chatApi.listMessages(targetPeerId);
+        const decrypted = await Promise.all(
+          encrypted.map((m) => decryptServerMessage(m, myUserId)),
+        );
+        mutateServerSession((prev) => ({
+          ...prev,
+          messages: [
+            ...prev.messages.filter((m) => m.peer !== targetPeerId),
+            ...decrypted,
+          ],
+        }));
+      } catch (err) {
+        loadedHistoryPeersRef.current.delete(targetPeerId);
+        report(err);
+      }
+    },
+    [decryptServerMessage, mutateServerSession, report],
+  );
+
+  const bootServerSession = useCallback(
+    async (authResp: ServerAuthResponse) => {
+      const keys = await ensureIdentityKeys(authResp.user.id);
+      myKeysRef.current = keys;
+      try {
+        const uploaded = await userApi.upsertMyKeys({
+          public_key: keys.publicKeyB64,
+        });
+        myKeyVersionRef.current = uploaded.key_version;
+      } catch (err) {
+        report(`E2EE anahtar senkronizasyonu başarısız: ${String(err)}`);
+      }
+
+      const contacts = await userApi.listContacts();
+      const people = contacts.map(mapContactToPerson);
+      const firstPeer = people[0]?.id ?? null;
+
+      peerKeysRef.current.clear();
+      loadedHistoryPeersRef.current.clear();
+
+      const nextSession: Session = {
+        revision: 1,
+        me: {
+          id: authResp.user.id,
+          name: authResp.user.name,
+          mood: authResp.user.mood,
+          status: authResp.user.status,
+          pic: authResp.user.pic,
+          favorite: false,
+        },
+        people,
+        messages: [],
+        settings: sessionRef.current?.settings ?? DEFAULT_SETTINGS,
+      };
+
+      sessionModeRef.current = 'server';
+      setSessionMode('server');
+      applySession(nextSession, true);
+      setFilter((prev) => ({ ...prev, selected: firstPeer }));
+      setSignedIn(true);
+
+      socketRef.current?.disconnect();
+      const sock = new ChatSocketClient();
+      socketRef.current = sock;
+      sock.connect({
+        onMessage: async (encryptedMsg) => {
+          const meId = sessionRef.current?.me.id;
+          if (!meId) return;
+          const decoded = await decryptServerMessage(encryptedMsg, meId);
+          mutateServerSession((prev) => ({
+            ...prev,
+            messages: [...prev.messages, decoded],
+          }));
+        },
+        onPresence: (userId, status) => {
+          mutateServerSession((prev) => ({
+            ...prev,
+            me: prev.me.id === userId ? { ...prev.me, status } : prev.me,
+            people: prev.people.map((p) =>
+              p.id === userId ? { ...p, status } : p,
+            ),
+          }));
+        },
+        onError: (msg) => report(msg),
+      });
+
+      if (firstPeer !== null) {
+        await loadPeerHistory(firstPeer);
+      }
+    },
+    [applySession, decryptServerMessage, loadPeerHistory, mutateServerSession, report],
+  );
+
   const change = useCallback(
     async (action: Action) => {
-      applySession(await dispatch(action));
+      if (sessionModeRef.current === 'guest') {
+        applySession(await dispatch(action));
+        return;
+      }
+
+      const current = sessionRef.current;
+      if (!current) return;
+
+      switch (action.type) {
+        case 'profile': {
+          const updated = await userApi.updateMe({
+            name: action.name,
+            mood: action.mood,
+            pic: action.pic,
+          });
+          mutateServerSession((prev) => ({
+            ...prev,
+            me: {
+              ...prev.me,
+              name: updated.name,
+              mood: updated.mood,
+              pic: updated.pic,
+            },
+          }));
+          break;
+        }
+        case 'status': {
+          const updated = await userApi.updateMe({ status: action.status });
+          socketRef.current?.setPresence(updated.status);
+          mutateServerSession((prev) => ({
+            ...prev,
+            me: { ...prev.me, status: updated.status },
+          }));
+          break;
+        }
+        case 'add': {
+          const added = await userApi.addContact({
+            identity: action.name,
+            favorite: action.favorite,
+          });
+          mutateServerSession((prev) => ({
+            ...prev,
+            people: [...prev.people, mapContactToPerson(added)],
+          }));
+          break;
+        }
+        case 'favorite': {
+          const existing = current.people.find((p) => p.id === action.peer);
+          if (!existing) return;
+          const updated = await userApi.updateContact(action.peer, {
+            favorite: !existing.favorite,
+          });
+          mutateServerSession((prev) => ({
+            ...prev,
+            people: prev.people.map((p) =>
+              p.id === action.peer ? mapContactToPerson(updated) : p,
+            ),
+          }));
+          break;
+        }
+        case 'clear': {
+          await chatApi.clearMessages(action.peer);
+          mutateServerSession((prev) => ({
+            ...prev,
+            messages: prev.messages.filter((m) => m.peer !== action.peer),
+          }));
+          break;
+        }
+        case 'settings': {
+          mutateServerSession((prev) => ({
+            ...prev,
+            settings: action.settings,
+          }));
+          break;
+        }
+        case 'nudge': {
+          const sent = socketRef.current?.sendNudge(action.peer);
+          if (!sent) throw new Error('Sunucu soket bağlantısı açık değil.');
+          break;
+        }
+        case 'send': {
+          const myKeys = myKeysRef.current;
+          if (!myKeys) {
+            throw new Error('E2EE anahtarları henüz hazır değil.');
+          }
+          const peerKey = await getPeerPublicKey(action.peer);
+          if (!peerKey) {
+            throw new Error(
+              'Karşı tarafın E2EE açık anahtarı bulunamadı. Kullanıcının en az bir kez giriş yapması gerekir.',
+            );
+          }
+          const enc = await encryptMessage(
+            myKeys.privateKey,
+            peerKey.public_key,
+            action.text,
+          );
+          const sent = socketRef.current?.sendEncrypted({
+            receiver_id: action.peer,
+            ciphertext: enc.ciphertext,
+            iv: enc.iv,
+            algorithm: enc.algorithm,
+            sender_key_version: myKeyVersionRef.current,
+            receiver_key_version: peerKey.key_version,
+            style: action.style,
+          });
+          if (!sent) throw new Error('Sunucu soket bağlantısı açık değil.');
+          break;
+        }
+      }
     },
-    [applySession],
+    [applySession, getPeerPublicKey, mutateServerSession],
   );
 
   useEffect(() => {
@@ -199,7 +519,7 @@ export function App() {
 
     async function start() {
       const stop = await listen(async (rev) => {
-        if (cancelled) return;
+        if (cancelled || sessionModeRef.current !== 'guest') return;
         if (rev > (sessionRef.current?.revision ?? -1)) {
           try {
             applySession(await snapshot());
@@ -220,6 +540,7 @@ export function App() {
     return () => {
       cancelled = true;
       unlisten?.();
+      socketRef.current?.disconnect();
     };
   }, [applySession, report]);
 
@@ -258,15 +579,18 @@ export function App() {
     async (peer: number) => {
       setFilter((prev) => ({ ...prev, selected: peer }));
       setChatQuery(null);
-      if (native) {
+      if (native && sessionModeRef.current === 'guest') {
         await openChat(peer).catch(report);
         return;
       }
       setChatHidden(false);
       setTalking(true);
+      if (sessionModeRef.current === 'server') {
+        await loadPeerHistory(peer);
+      }
       requestAnimationFrame(() => textareaRef.current?.focus());
     },
-    [report],
+    [loadPeerHistory, report],
   );
 
   const handleFold = useCallback((name: string) => {
@@ -292,12 +616,12 @@ export function App() {
           nudge
             ? { type: 'nudge', peer: selectedPeer, time: clock() }
             : {
-              type: 'send',
-              peer: selectedPeer,
-              text,
-              style: currentDraft.style,
-              time: clock(),
-            },
+                type: 'send',
+                peer: selectedPeer,
+                text,
+                style: currentDraft.style,
+                time: clock(),
+              },
         );
         if (!nudge) {
           setDrafts((prev) => {
@@ -372,6 +696,40 @@ export function App() {
     );
   }, [networkSettings]);
 
+  const handleSignOut = useCallback(async () => {
+    if (sessionModeRef.current === 'server') {
+      socketRef.current?.disconnect();
+      socketRef.current = null;
+      clearSharedKeyCache();
+      peerKeysRef.current.clear();
+      loadedHistoryPeersRef.current.clear();
+      try {
+        await authApi.logout();
+      } catch {
+        // Ignore network errors during logout.
+      }
+      sessionModeRef.current = 'guest';
+      setSessionMode('guest');
+      try {
+        applySession(await snapshot(), true);
+      } catch {
+        // Ignore snapshot errors.
+      }
+    }
+
+    const current = loadSavedLogin();
+    if (current?.autoSignIn) {
+      const updated = { ...current, autoSignIn: false };
+      try {
+        localStorage.setItem(LOGIN_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors.
+      }
+      setSavedLogin(updated);
+    }
+    setSignedIn(false);
+  }, [applySession]);
+
   const handleStatusMenu = useCallback(
     (anchor: HTMLButtonElement) => {
       if (!session) return;
@@ -394,25 +752,12 @@ export function App() {
           label: 'Oturumu kapat',
           icon: 'close',
           onSelect: () => {
-            const current = loadSavedLogin();
-            if (current?.autoSignIn) {
-              const updated = { ...current, autoSignIn: false };
-              try {
-                localStorage.setItem(
-                  LOGIN_STORAGE_KEY,
-                  JSON.stringify(updated),
-                );
-              } catch {
-                // Ignore storage errors.
-              }
-              setSavedLogin(updated);
-            }
-            setSignedIn(false);
+            handleSignOut().catch(report);
           },
         },
       ]);
     },
-    [change, handleOpenNetworkSettings, report, session],
+    [change, handleOpenNetworkSettings, handleSignOut, report, session],
   );
 
   const handleLoginStatusMenu = useCallback(
@@ -435,28 +780,44 @@ export function App() {
     [],
   );
 
+  const handleGuestSignIn = useCallback(async () => {
+    sessionModeRef.current = 'guest';
+    setSessionMode('guest');
+    try {
+      const demoSession = await snapshot();
+      applySession(demoSession, true);
+      setFilter((prev) => ({
+        ...prev,
+        selected: demoSession.people[0]?.id ?? null,
+      }));
+      setSignedIn(true);
+    } catch (err) {
+      report(err);
+    }
+  }, [applySession, report]);
+
   const handleSignIn = useCallback(
     async (creds: LoginCredentials) => {
       saveLoginPrefs(creds);
       setSavedLogin(creds.rememberMe ? creds : undefined);
-      const current = sessionRef.current;
-      if (current) {
-        const nextName = displayNameFromIdentity(creds.identity);
-        if (nextName && nextName !== current.me.name) {
-          await change({
-            type: 'profile',
-            name: nextName,
-            mood: current.me.mood,
-            pic: current.me.pic,
-          });
-        }
-        if (creds.status !== current.me.status) {
-          await change({ type: 'status', status: creds.status });
-        }
-      }
-      setSignedIn(true);
+
+      const authResp = await authApi.login({
+        identity: creds.identity,
+        password: creds.password,
+        status: creds.status,
+      });
+      await bootServerSession(authResp);
     },
-    [change],
+    [bootServerSession],
+  );
+
+  const handleRegisterSubmit = useCallback(
+    async (values: RegisterFormValues) => {
+      const authResp = await authApi.register(values);
+      await bootServerSession(authResp);
+      overlayRef.current?.notice('Hesap oluşturuldu ve oturum açıldı.');
+    },
+    [bootServerSession],
   );
 
   const handleLoginLink = useCallback(
@@ -465,37 +826,40 @@ export function App() {
         handleOpenNetworkSettings();
         return;
       }
-      const messages = {
-        forgot:
-          'Yerel demo modunda şifre sıfırlama gerekmez; herhangi bir şifreyle giriş yapabilirsiniz.',
-        register:
-          'Yerel demo modunda yeni hesap oluşturmadan doğrudan giriş yapabilirsiniz.',
-      };
-      overlayRef.current?.notice(messages[action]);
+      if (action === 'register') {
+        setModal(createRegisterModal(handleRegisterSubmit));
+        return;
+      }
+      overlayRef.current?.notice(
+        'Şifre sıfırlama için sunucu yöneticinize başvurun veya "Demo olarak gir" ile test edin.',
+      );
     },
-    [handleOpenNetworkSettings],
+    [handleOpenNetworkSettings, handleRegisterSubmit],
   );
 
-  const handleListMenu = useCallback((anchor: HTMLButtonElement) => {
-    overlayRef.current?.openMenu(anchor, [
-      {
-        label: filter.online
-          ? 'Çevrimdışı kişileri göster'
-          : 'Çevrimdışı kişileri gizle',
-        onSelect: () =>
-          setFilter((prev) => ({ ...prev, online: !prev.online })),
-      },
-      {
-        label: filter.sort ? 'Varsayılan sıralama' : 'Ada göre sırala',
-        onSelect: () => setFilter((prev) => ({ ...prev, sort: !prev.sort })),
-      },
-      {
-        label: 'Tüm grupları aç',
-        onSelect: () =>
-          setFilter((prev) => ({ ...prev, folded: new Set<string>() })),
-      },
-    ]);
-  }, [filter.online, filter.sort]);
+  const handleListMenu = useCallback(
+    (anchor: HTMLButtonElement) => {
+      overlayRef.current?.openMenu(anchor, [
+        {
+          label: filter.online
+            ? 'Çevrimdışı kişileri göster'
+            : 'Çevrimdışı kişileri gizle',
+          onSelect: () =>
+            setFilter((prev) => ({ ...prev, online: !prev.online })),
+        },
+        {
+          label: filter.sort ? 'Varsayılan sıralama' : 'Ada göre sırala',
+          onSelect: () => setFilter((prev) => ({ ...prev, sort: !prev.sort })),
+        },
+        {
+          label: 'Tüm grupları aç',
+          onSelect: () =>
+            setFilter((prev) => ({ ...prev, folded: new Set<string>() })),
+        },
+      ]);
+    },
+    [filter.online, filter.sort],
+  );
 
   const handleEmojiMenu = useCallback(
     (anchor: HTMLButtonElement) => {
@@ -581,17 +945,20 @@ export function App() {
 
   const handleOpenAddContact = useCallback(() => {
     setModal(
-      createAddContactModal(async (action) => {
-        setFilter((prev) => ({
-          ...prev,
-          query: '',
-          online: false,
-          folded: new Set<string>(),
-        }));
-        await change(action);
-      }),
+      createAddContactModal(
+        async (action) => {
+          setFilter((prev) => ({
+            ...prev,
+            query: '',
+            online: false,
+            folded: new Set<string>(),
+          }));
+          await change(action);
+        },
+        sessionMode === 'server',
+      ),
     );
-  }, [change]);
+  }, [change, sessionMode]);
 
   const showLogin = !signedIn && !peerId;
   const workspaceClass = [
@@ -620,12 +987,12 @@ export function App() {
           >
             <LoginScreen
               initialValues={savedLogin}
-              networkSummary={
-                networkSettings.mode === 'server'
-                  ? networkSettings.serverUrl.replace(/^https?:\/\//, '')
-                  : 'Yerel Demo'
-              }
+              networkSummary={networkSettings.serverUrl.replace(
+                /^https?:\/\//,
+                '',
+              )}
               onSignIn={handleSignIn}
+              onGuestSignIn={handleGuestSignIn}
               onStatusMenu={handleLoginStatusMenu}
               onOpenNetworkSettings={handleOpenNetworkSettings}
               onLinkClick={handleLoginLink}
@@ -636,7 +1003,11 @@ export function App() {
             {showRoster && session && (
               <PikoWindow
                 id="roster"
-                title="Piko Messanger"
+                title={
+                  sessionMode === 'guest'
+                    ? 'Piko Messanger · Demo'
+                    : 'Piko Messanger'
+                }
                 hidden={rosterHidden}
                 maximized={rosterMax}
                 onControl={(key) => handleWindowControl('roster', key)}

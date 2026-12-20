@@ -69,7 +69,10 @@ export function createProfileModal(me: Person, change: ChangeFn): ModalConfig {
   };
 }
 
-export function createAddContactModal(change: ChangeFn): ModalConfig {
+export function createAddContactModal(
+  change: ChangeFn,
+  serverMode = false,
+): ModalConfig {
   let name = '';
   let favorite = false;
 
@@ -77,10 +80,11 @@ export function createAddContactModal(change: ChangeFn): ModalConfig {
     return (
       <>
         <Input
-          label="Görünen ad"
+          label={serverMode ? 'E-posta veya kullanıcı adı' : 'Görünen ad'}
           name="name"
+          placeholder={serverMode ? 'kullanici@piko.im' : ''}
           defaultValue=""
-          maxLength={40}
+          maxLength={serverMode ? 120 : 40}
           required
           pattern=".*\S.*"
           onChange={(e) => {

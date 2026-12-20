@@ -22,9 +22,7 @@ async function run() {
     });
     await page.goto('http://localhost/');
     await page.locator('p-login').waitFor();
-    await page.locator('[name=identity]').fill('Efe Altay');
-    await page.locator('[name=password]').fill('piko123');
-    await page.locator('p-login button[type=submit]').click();
+    await page.locator('button.login-guest-btn').click();
     await page.locator('p-message').first().waitFor();
     if (process.env.SCREEN) await page.screenshot({ path: process.env.SCREEN });
     const loc = (sel) => page.locator(sel);
@@ -106,9 +104,7 @@ async function run() {
       await native.goto('http://localhost/');
       if (label === 'main') {
         await native.locator('p-login').waitFor();
-        await native.locator('[name=identity]').fill('Efe Altay');
-        await native.locator('[name=password]').fill('piko123');
-        await native.locator('p-login button[type=submit]').click();
+        await native.locator('button.login-guest-btn').click();
       }
       await native.locator(label === 'main' ? 'p-list' : 'textarea').waitFor();
       assert.equal(await native.locator('p-window').count(), 1);

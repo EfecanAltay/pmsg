@@ -1,18 +1,12 @@
 import { useState } from 'react';
-import { Button, Checkbox, Input, Select, Spinner } from '@pmsg/piko-ui';
-import type { ModalConfig, SelectOption } from '@pmsg/piko-ui';
+import { Button, Checkbox, Input, Spinner } from '@pmsg/piko-ui';
+import type { ModalConfig } from '@pmsg/piko-ui';
 import {
   deriveWsUrl,
   normalizeServerUrl,
   testServerHealth,
-  type ConnectionMode,
   type NetworkSettings,
 } from '../../network';
-
-const MODE_OPTIONS: readonly SelectOption<ConnectionMode>[] = [
-  { value: 'server', label: 'Piko Sunucusu (API + WebSocket)' },
-  { value: 'demo', label: 'Yerel Demo (Çevrimdışı)' },
-];
 
 export function createNetworkSettingsModal(
   initial: NetworkSettings,
@@ -21,7 +15,6 @@ export function createNetworkSettingsModal(
   let draft: NetworkSettings = { ...initial };
 
   function NetworkFields() {
-    const [mode, setMode] = useState<ConnectionMode>(initial.mode);
     const [serverUrl, setServerUrl] = useState(initial.serverUrl);
     const [wsUrl, setWsUrl] = useState(initial.wsUrl);
     const [e2ee, setE2ee] = useState(initial.e2ee);
@@ -50,25 +43,13 @@ export function createNetworkSettingsModal(
 
     return (
       <div className="network-form">
-        <Select
-          label="Bağlantı modu"
-          name="mode"
-          value={mode}
-          options={MODE_OPTIONS}
-          onChange={(e) => {
-            const next = e.target.value as ConnectionMode;
-            setMode(next);
-            syncDraft({ mode: next });
-          }}
-        />
-
         <Input
           label="Sunucu adresi (HTTP/HTTPS)"
           name="serverUrl"
           type="url"
           placeholder="http://127.0.0.1:8080"
           value={serverUrl}
-          required={mode === 'server'}
+          required
           onChange={(e) => {
             const next = e.target.value;
             setServerUrl(next);
@@ -160,14 +141,14 @@ export function createNetworkSettingsModal(
     content: <NetworkFields />,
     onSubmit: () => {
       const cleaned = normalizeServerUrl(draft.serverUrl);
-      if (draft.mode === 'server' && !/^https?:\/\/.+/.test(cleaned)) {
+      if (!/^https?:\/\/.+/.test(cleaned)) {
         throw new Error(
-          'Sunucu modu için geçerli bir http:// veya https:// adresi girin.',
+          'Lütfen geçerli bir http:// veya https:// sunucu adresi girin.',
         );
       }
       onSave({
         ...draft,
-        serverUrl: cleaned || initial.serverUrl,
+        serverUrl: cleaned,
       });
     },
   };
