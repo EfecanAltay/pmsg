@@ -11,8 +11,14 @@ import {
   LoginScreen,
   type LoginCredentials,
 } from './screens/auth/LoginScreen';
+import { createNetworkSettingsModal } from './screens/auth/NetworkSettingsModal';
 import { Conversation } from './screens/chat/Conversation';
 import { Roster } from './screens/roster/Contacts';
+import {
+  loadNetworkSettings,
+  saveNetworkSettings,
+  type NetworkSettings,
+} from './network';
 import {
   dispatch,
   listen,
@@ -114,6 +120,9 @@ export function App() {
   const [savedLogin, setSavedLogin] = useState<
     Partial<LoginCredentials> | undefined
   >(() => loadSavedLogin());
+  const [networkSettings, setNetworkSettings] = useState<NetworkSettings>(() =>
+    loadNetworkSettings(),
+  );
   const [signedIn, setSignedIn] = useState<boolean>(
     () =>
       peerId !== null ||
@@ -353,6 +362,16 @@ export function App() {
     [report],
   );
 
+  const handleOpenNetworkSettings = useCallback(() => {
+    setModal(
+      createNetworkSettingsModal(networkSettings, (next) => {
+        const saved = saveNetworkSettings(next);
+        setNetworkSettings(saved);
+        overlayRef.current?.notice('Piko Ağ Hizmeti ayarları kaydedildi.');
+      }),
+    );
+  }, [networkSettings]);
+
   const handleStatusMenu = useCallback(
     (anchor: HTMLButtonElement) => {
       if (!session) return;
@@ -366,6 +385,11 @@ export function App() {
             },
           }),
         ),
+        {
+          label: 'Piko Ağ Hizmeti',
+          icon: 'gear',
+          onSelect: handleOpenNetworkSettings,
+        },
         {
           label: 'Oturumu kapat',
           icon: 'close',
@@ -388,7 +412,7 @@ export function App() {
         },
       ]);
     },
-    [change, report, session],
+    [change, handleOpenNetworkSettings, report, session],
   );
 
   const handleLoginStatusMenu = useCallback(
@@ -435,14 +459,22 @@ export function App() {
     [change],
   );
 
-  const handleLoginLink = useCallback((action: 'forgot' | 'status' | 'register') => {
-    const messages = {
-      forgot: 'Yerel demo modunda şifre sıfırlama gerekmez; herhangi bir şifreyle giriş yapabilirsiniz.',
-      status: 'Yerel oturum hizmeti çevrimiçi.',
-      register: 'Yerel demo modunda yeni hesap oluşturmadan doğrudan giriş yapabilirsiniz.',
-    };
-    overlayRef.current?.notice(messages[action]);
-  }, []);
+  const handleLoginLink = useCallback(
+    (action: 'forgot' | 'status' | 'register') => {
+      if (action === 'status') {
+        handleOpenNetworkSettings();
+        return;
+      }
+      const messages = {
+        forgot:
+          'Yerel demo modunda şifre sıfırlama gerekmez; herhangi bir şifreyle giriş yapabilirsiniz.',
+        register:
+          'Yerel demo modunda yeni hesap oluşturmadan doğrudan giriş yapabilirsiniz.',
+      };
+      overlayRef.current?.notice(messages[action]);
+    },
+    [handleOpenNetworkSettings],
+  );
 
   const handleListMenu = useCallback((anchor: HTMLButtonElement) => {
     overlayRef.current?.openMenu(anchor, [
@@ -588,8 +620,14 @@ export function App() {
           >
             <LoginScreen
               initialValues={savedLogin}
+              networkSummary={
+                networkSettings.mode === 'server'
+                  ? networkSettings.serverUrl.replace(/^https?:\/\//, '')
+                  : 'Yerel Demo'
+              }
               onSignIn={handleSignIn}
               onStatusMenu={handleLoginStatusMenu}
+              onOpenNetworkSettings={handleOpenNetworkSettings}
               onLinkClick={handleLoginLink}
             />
           </PikoWindow>

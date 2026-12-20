@@ -25,19 +25,23 @@ export interface LoginCredentials {
 
 export interface LoginScreenProps {
   initialValues?: Partial<LoginCredentials>;
+  networkSummary?: string;
   onSignIn: (credentials: LoginCredentials) => void | Promise<void>;
   onStatusMenu: (
     anchor: HTMLButtonElement,
     current: Presence,
     onSelect: (status: Presence) => void,
   ) => void;
+  onOpenNetworkSettings: () => void;
   onLinkClick?: (action: 'forgot' | 'status' | 'register') => void;
 }
 
 export function LoginScreen({
   initialValues,
+  networkSummary,
   onSignIn,
   onStatusMenu,
+  onOpenNetworkSettings,
   onLinkClick,
 }: LoginScreenProps) {
   const [identity, setIdentity] = useState(initialValues?.identity ?? '');
@@ -113,27 +117,7 @@ export function LoginScreen({
 
   return (
     <p-login>
-      <header className="login-brand">
-        <img src={pikoLogoUrl} alt="" width={22} height={22} />
-        <strong>piko</strong>
-        <span>Messanger</span>
-      </header>
-
       <div className="login-body">
-        <svg
-          className="login-watermark"
-          viewBox="0 0 180 150"
-          aria-hidden="true"
-        >
-          <g fill="currentColor" opacity="0.16">
-            <circle cx="52" cy="58" r="21" />
-            <path d="M18 148c0-32 15-52 34-52s34 20 34 52Z" />
-          </g>
-          <g fill="currentColor" opacity="0.22">
-            <circle cx="118" cy="48" r="28" />
-            <path d="M68 150c0-42 22-66 50-66s50 24 50 66Z" />
-          </g>
-        </svg>
 
         <div className={`login-emblem${signingIn ? ' signing' : ''}`}>
           <img src={pikoLogoUrl} alt="Piko Messanger" width={64} height={64} />
@@ -264,8 +248,19 @@ export function LoginScreen({
       </div>
 
       <footer className="login-footer">
-        <img src={pikoLogoUrl} alt="" width={16} height={16} />
-        <span>Piko Ağ Hizmeti</span>
+        <Button
+          className="login-footer-btn"
+          title="Piko Ağ Hizmeti ayarları"
+          aria-label="Piko Ağ Hizmeti ayarları"
+          onClick={onOpenNetworkSettings}
+        >
+          <img src={pikoLogoUrl} alt="" width={16} height={16} />
+          <span>Piko Ağ Hizmeti</span>
+          {networkSummary && (
+            <span className="network-badge cut">{networkSummary}</span>
+          )}
+          <Icon name="gear" />
+        </Button>
       </footer>
     </p-login>
   );
