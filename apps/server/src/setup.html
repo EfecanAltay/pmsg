@@ -387,8 +387,25 @@
           if (res.ok && data.ok) {
             showStatus(
               'ok',
-              data.message + ' (' + data.env_path + ') — Sunucu canlı olarak başlatıldı!',
+              data.message + ' (' + data.env_path + ') — Sunucu aktif ediliyor, sayfa yenileniyor…',
             );
+            const startedAt = Date.now();
+            const waitForServer = async () => {
+              while (Date.now() - startedAt < 10000) {
+                try {
+                  const h = await fetch('/health', { cache: 'no-store' });
+                  if (h.ok) {
+                    window.location.reload();
+                    return;
+                  }
+                } catch {
+                  // Sunucu geçiş aşamasında
+                }
+                await new Promise((r) => setTimeout(r, 300));
+              }
+              window.location.reload();
+            };
+            waitForServer();
           } else {
             showStatus('err', data.message || 'Kurulum tamamlanamadı.');
             setBusy(false);

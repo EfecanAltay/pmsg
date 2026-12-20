@@ -21,6 +21,11 @@ use tokio::{
 use crate::config::Config;
 
 const SETUP_HTML: &str = include_str!("setup.html");
+const STATUS_HTML: &str = include_str!("status.html");
+
+pub async fn active_status_page() -> Html<&'static str> {
+    Html(STATUS_HTML)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct SetupPayload {

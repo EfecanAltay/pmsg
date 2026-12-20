@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Piko Messanger · Sunucu Aktif</title>
+    <style>
+      :root {
+        --ink: #204564;
+        --accent: #087eb5;
+        --sub: #628398;
+        --pale: #e8f6ff;
+        --line: #a5cada;
+        --shell: #a7d9ee;
+        --hero: #83d4f6;
+        --font: 'Segoe UI', Tahoma, Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        font: 13px var(--font);
+        color: var(--ink);
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        background:
+          radial-gradient(ellipse at 16% 35%, #fff8, transparent 50%),
+          linear-gradient(160deg, #328dc8, #9bdeef 42%, #6ed6dc 65%, #1680af);
+      }
+      .window {
+        width: min(460px, 100%);
+        border: 1px solid #4786a6;
+        border-radius: 12px;
+        padding: 0 6px 6px;
+        background: linear-gradient(135deg, #f5ffffdd, var(--shell) 68%, #daf5ff);
+        box-shadow:
+          inset 0 0 0 1px white,
+          inset 0 0 0 3px #c4f0ff88,
+          0 16px 36px #08456544;
+      }
+      .titlebar {
+        height: 36px;
+        display: flex;
+        align-items: center;
+        padding: 0 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        text-shadow: 0 1px 3px white;
+      }
+      .surface {
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        overflow: hidden;
+        background: white;
+      }
+      .hero {
+        padding: 18px;
+        background: linear-gradient(150deg, #f5ffff, var(--pale) 45%, var(--hero));
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .orb {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle at 32% 22%,
+          #efffcf,
+          #a4ee64 20%,
+          #5cc328 53%,
+          #409b1e 80%
+        );
+        border: 2px solid white;
+        box-shadow: 0 0 0 1px #4d9e2f, 0 2px 6px #409b1e55;
+      }
+      .hero h1 {
+        margin: 0 0 3px;
+        font-size: 18px;
+      }
+      .hero p {
+        margin: 0;
+        color: var(--sub);
+        font-size: 12.5px;
+      }
+      .body {
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 12px;
+        border-radius: 6px;
+        background: #eaf8ef;
+        border: 1px solid #8fd1a6;
+        color: #1e6237;
+        font-weight: 600;
+      }
+      .list {
+        display: grid;
+        gap: 6px;
+        font-size: 12.5px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        padding: 6px 10px;
+        border-radius: 5px;
+        background: #f6fbff;
+        border: 1px solid #dcedf7;
+      }
+      code {
+        font-family: Consolas, monospace;
+        font-size: 12px;
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="window">
+      <div class="titlebar">Piko Messanger · Sunucu Durumu</div>
+      <div class="surface">
+        <div class="hero">
+          <span class="orb" aria-hidden="true"></span>
+          <div>
+            <h1>Sunucu Durumu: Aktif</h1>
+            <p>Veritabanı kurulumu tamamlandı, tüm servisler çalışıyor.</p>
+          </div>
+        </div>
+        <div class="body">
+          <div class="badge" role="status">
+            PostgreSQL bağlı · E2EE şifreli mesajlaşma hazır
+          </div>
+          <div class="list">
+            <div class="row"><span>Sağlık Kontrolü</span><code>GET /health</code></div>
+            <div class="row"><span>Auth Servisi</span><code>/api/auth/*</code></div>
+            <div class="row"><span>User &amp; Kişiler Servisi</span><code>/api/users/*</code></div>
+            <div class="row"><span>Chat &amp; E2EE Geçmiş</span><code>/api/chat/*</code></div>
+            <div class="row"><span>Canlı Soket</span><code>WS /ws</code></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
