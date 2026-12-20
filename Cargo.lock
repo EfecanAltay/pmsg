@@ -2648,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "pmsg"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "pmsg-core",
  "tauri",
@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "pmsg-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "pmsg-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "argon2",
  "axum",
@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "pmsg-server-setup"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
