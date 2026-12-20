@@ -25,7 +25,9 @@ async fn list_notifications(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> AppResult<Json<NotificationListResponse>> {
-    Ok(Json(service::list_notifications(&state, auth.user_id).await?))
+    Ok(Json(
+        service::list_notifications(&state, auth.user_id).await?,
+    ))
 }
 
 async fn mark_read(

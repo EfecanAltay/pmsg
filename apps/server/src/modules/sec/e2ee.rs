@@ -18,20 +18,14 @@ pub fn validate_public_key(public_key: &str) -> AppResult<String> {
         .decode(trimmed)
         .map_err(|_| AppError::BadRequest("E2EE açık anahtar geçerli base64 olmalıdır.".into()))?;
     if decoded.len() < 32 {
-        return Err(AppError::BadRequest(
-            "E2EE açık anahtar çok kısa.".into(),
-        ));
+        return Err(AppError::BadRequest("E2EE açık anahtar çok kısa.".into()));
     }
     let digest = Sha256::digest(&decoded);
     Ok(hex::encode(digest))
 }
 
 /// Validates an encrypted message envelope without inspecting or decrypting content.
-pub fn validate_encrypted_envelope(
-    ciphertext: &str,
-    iv: &str,
-    algorithm: &str,
-) -> AppResult<()> {
+pub fn validate_encrypted_envelope(ciphertext: &str, iv: &str, algorithm: &str) -> AppResult<()> {
     if algorithm != DEFAULT_E2EE_ALGORITHM {
         return Err(AppError::BadRequest(format!(
             "Desteklenmeyen şifreleme algoritması: {algorithm}"

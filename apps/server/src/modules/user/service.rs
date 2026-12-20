@@ -17,12 +17,11 @@ use crate::{
 };
 
 pub async fn get_me(state: &AppState, user_id: i64) -> AppResult<UserProfile> {
-    let row = sqlx::query(
-        "SELECT id, email, username, name, mood, status, pic FROM users WHERE id = $1",
-    )
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await?;
+    let row =
+        sqlx::query("SELECT id, email, username, name, mood, status, pic FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
 
     Ok(UserProfile {
         id: row.try_get("id")?,
@@ -45,20 +44,26 @@ pub async fn update_me(
     if let Some(name) = req.name {
         let trimmed = name.trim();
         if !(1..=40).contains(&trimmed.chars().count()) || trimmed.chars().any(char::is_control) {
-            return Err(AppError::BadRequest("Görünen ad 1–40 karakter olmalıdır.".into()));
+            return Err(AppError::BadRequest(
+                "Görünen ad 1–40 karakter olmalıdır.".into(),
+            ));
         }
         current.name = trimmed.to_owned();
     }
     if let Some(mood) = req.mood {
         let trimmed = mood.trim();
         if trimmed.chars().count() > 100 {
-            return Err(AppError::BadRequest("Kişisel ileti en fazla 100 karakter olabilir.".into()));
+            return Err(AppError::BadRequest(
+                "Kişisel ileti en fazla 100 karakter olabilir.".into(),
+            ));
         }
         current.mood = trimmed.to_owned();
     }
     if let Some(pic) = req.pic {
         if pic > 8 {
-            return Err(AppError::BadRequest("Avatar numarası 0–8 arasında olmalıdır.".into()));
+            return Err(AppError::BadRequest(
+                "Avatar numarası 0–8 arasında olmalıdır.".into(),
+            ));
         }
         current.pic = pic;
     }
@@ -91,12 +96,10 @@ pub async fn delete_me(state: &AppState, user_id: i64) -> AppResult<()> {
 }
 
 pub async fn get_public_user(state: &AppState, target_id: i64) -> AppResult<PublicUser> {
-    let row = sqlx::query(
-        "SELECT id, username, name, mood, status, pic FROM users WHERE id = $1",
-    )
-    .bind(target_id)
-    .fetch_one(&state.db)
-    .await?;
+    let row = sqlx::query("SELECT id, username, name, mood, status, pic FROM users WHERE id = $1")
+        .bind(target_id)
+        .fetch_one(&state.db)
+        .await?;
 
     Ok(PublicUser {
         id: row.try_get("id")?,
@@ -463,13 +466,12 @@ pub async fn update_contact(
     peer_id: i64,
     req: UpdateContactRequest,
 ) -> AppResult<ContactItem> {
-    let row = sqlx::query(
-        "SELECT favorite, nickname FROM contacts WHERE owner_id = $1 AND peer_id = $2",
-    )
-    .bind(owner_id)
-    .bind(peer_id)
-    .fetch_one(&state.db)
-    .await?;
+    let row =
+        sqlx::query("SELECT favorite, nickname FROM contacts WHERE owner_id = $1 AND peer_id = $2")
+            .bind(owner_id)
+            .bind(peer_id)
+            .fetch_one(&state.db)
+            .await?;
 
     let favorite = req.favorite.unwrap_or(row.try_get("favorite")?);
     let nickname = match req.nickname {
@@ -577,10 +579,7 @@ pub async fn get_my_key_backup(state: &AppState, user_id: i64) -> AppResult<KeyB
     })
 }
 
-pub async fn get_user_public_key(
-    state: &AppState,
-    target_id: i64,
-) -> AppResult<PublicKeyResponse> {
+pub async fn get_user_public_key(state: &AppState, target_id: i64) -> AppResult<PublicKeyResponse> {
     let row = sqlx::query(
         "SELECT user_id, public_key, fingerprint, key_version
          FROM user_key_bundles WHERE user_id = $1",

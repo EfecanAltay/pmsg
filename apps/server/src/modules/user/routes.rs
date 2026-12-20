@@ -158,7 +158,9 @@ async fn get_my_key_backup(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> AppResult<Json<KeyBackupResponse>> {
-    Ok(Json(service::get_my_key_backup(&state, auth.user_id).await?))
+    Ok(Json(
+        service::get_my_key_backup(&state, auth.user_id).await?,
+    ))
 }
 
 async fn get_user_public_key(

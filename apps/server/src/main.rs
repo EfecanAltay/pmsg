@@ -48,8 +48,8 @@ async fn main() {
         Ok(ready) => ready,
         Err(reason) => {
             tracing::warn!(reason = %reason, "Yapılandırma veya veritabanı hazır değil; kurulum ekranı açılıyor");
-            let setup_addr = std::env::var("SERVER_ADDR")
-                .unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+            let setup_addr =
+                std::env::var("SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
             match setup::run_setup_wizard(&setup_addr).await {
                 Some(ready) => ready,
                 None => {

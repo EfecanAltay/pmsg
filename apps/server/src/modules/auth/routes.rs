@@ -4,7 +4,10 @@ use crate::{
     error::AppResult,
     modules::{
         auth::{
-            dto::{AuthResponse, LoginRequest, LogoutRequest, RefreshRequest, RegisterRequest, TokenPair},
+            dto::{
+                AuthResponse, LoginRequest, LogoutRequest, RefreshRequest, RegisterRequest,
+                TokenPair,
+            },
             service,
         },
         sec::extractor::AuthUser,

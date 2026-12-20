@@ -3,11 +3,7 @@ use axum::{
     http::{header, request::Parts},
 };
 
-use crate::{
-    error::AppError,
-    modules::sec::token::verify_access_token,
-    state::AppState,
-};
+use crate::{error::AppError, modules::sec::token::verify_access_token, state::AppState};
 
 #[derive(Debug, Clone)]
 pub struct AuthUser {

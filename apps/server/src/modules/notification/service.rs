@@ -9,7 +9,8 @@ use crate::{
 
 fn map_notification(row: &sqlx::postgres::PgRow) -> Result<NotificationItem, sqlx::Error> {
     let payload_raw: String = row.try_get("payload_text")?;
-    let payload: Value = serde_json::from_str(&payload_raw).unwrap_or(Value::Object(Default::default()));
+    let payload: Value =
+        serde_json::from_str(&payload_raw).unwrap_or(Value::Object(Default::default()));
     Ok(NotificationItem {
         id: row.try_get("id")?,
         kind: row.try_get("kind")?,
@@ -108,12 +109,10 @@ pub async fn mark_read(state: &AppState, user_id: i64, notification_id: i64) -> 
 }
 
 pub async fn mark_all_read(state: &AppState, user_id: i64) -> AppResult<()> {
-    sqlx::query(
-        "UPDATE notifications SET read_at = NOW() WHERE user_id = $1 AND read_at IS NULL",
-    )
-    .bind(user_id)
-    .execute(&state.db)
-    .await?;
+    sqlx::query("UPDATE notifications SET read_at = NOW() WHERE user_id = $1 AND read_at IS NULL")
+        .bind(user_id)
+        .execute(&state.db)
+        .await?;
     push_unread_count(state, user_id).await;
     Ok(())
 }

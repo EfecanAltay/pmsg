@@ -14,13 +14,12 @@ use crate::{
 };
 
 async fn ensure_mutual_contacts(state: &AppState, a: i64, b: i64) -> AppResult<()> {
-    let ok: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM contacts WHERE owner_id = $1 AND peer_id = $2",
-    )
-    .bind(a)
-    .bind(b)
-    .fetch_optional(&state.db)
-    .await?;
+    let ok: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM contacts WHERE owner_id = $1 AND peer_id = $2")
+            .bind(a)
+            .bind(b)
+            .fetch_optional(&state.db)
+            .await?;
 
     if ok.is_none() {
         return Err(AppError::BadRequest(

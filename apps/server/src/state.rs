@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use sqlx::PgPool;
+use std::sync::Arc;
 
 use crate::{config::Config, modules::chat::hub::ConnectionHub};
 

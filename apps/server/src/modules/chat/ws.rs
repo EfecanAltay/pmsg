@@ -50,10 +50,9 @@ pub async fn ws_handler(
 
 async fn broadcast_presence(state: &AppState, user_id: i64, status: Presence) {
     if let Ok(watchers) = service::list_presence_watchers(state, user_id).await {
-        if let Ok(payload) = serde_json::to_string(&ServerWsEvent::PresenceUpdate {
-            user_id,
-            status,
-        }) {
+        if let Ok(payload) =
+            serde_json::to_string(&ServerWsEvent::PresenceUpdate { user_id, status })
+        {
             state.hub.broadcast_to_users(&watchers, &payload).await;
             state.hub.send_to_user(user_id, &payload).await;
         }
@@ -160,8 +159,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: i64) {
                         }
                     }
                     Err(_) => {
-                        send_error(&tx, "INVALID_EVENT", "Geçersiz WebSocket olay formatı.".into())
-                            .await;
+                        send_error(
+                            &tx,
+                            "INVALID_EVENT",
+                            "Geçersiz WebSocket olay formatı.".into(),
+                        )
+                        .await;
                     }
                 }
             }

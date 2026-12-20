@@ -39,7 +39,9 @@ pub fn str_to_presence(s: &str) -> Presence {
 fn validate_email(email: &str) -> AppResult<String> {
     let e = email.trim().to_ascii_lowercase();
     if e.len() < 5 || e.len() > 120 || !e.contains('@') || !e.contains('.') {
-        return Err(AppError::BadRequest("Geçerli bir e-posta adresi girin.".into()));
+        return Err(AppError::BadRequest(
+            "Geçerli bir e-posta adresi girin.".into(),
+        ));
     }
     Ok(e)
 }
@@ -60,7 +62,9 @@ fn validate_username(username: &str) -> AppResult<String> {
 fn validate_name(name: &str) -> AppResult<String> {
     let n = name.trim();
     if !(1..=40).contains(&n.chars().count()) || n.chars().any(char::is_control) {
-        return Err(AppError::BadRequest("Görünen ad 1–40 karakter olmalıdır.".into()));
+        return Err(AppError::BadRequest(
+            "Görünen ad 1–40 karakter olmalıdır.".into(),
+        ));
     }
     Ok(n.to_owned())
 }
@@ -76,14 +80,12 @@ async fn issue_tokens(state: &AppState, user_id: i64, username: &str) -> AppResu
     let token_hash = hash_refresh_token(&raw_refresh);
     let expires_at = Utc::now() + Duration::days(state.config.refresh_token_ttl_days);
 
-    sqlx::query(
-        "INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
-    )
-    .bind(user_id)
-    .bind(token_hash)
-    .bind(expires_at)
-    .execute(&state.db)
-    .await?;
+    sqlx::query("INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)")
+        .bind(user_id)
+        .bind(token_hash)
+        .bind(expires_at)
+        .execute(&state.db)
+        .await?;
 
     Ok(TokenPair {
         access_token,

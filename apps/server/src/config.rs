@@ -48,8 +48,7 @@ impl Config {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(30);
-        let server_addr =
-            env::var("SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+        let server_addr = env::var("SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
         let cors_origin =
             env::var("CORS_ORIGIN").unwrap_or_else(|_| "http://127.0.0.1:5173".to_string());
 

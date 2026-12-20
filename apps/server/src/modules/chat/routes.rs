@@ -31,8 +31,7 @@ async fn list_messages(
     Query(query): Query<HistoryQuery>,
 ) -> AppResult<Json<Vec<EncryptedMessageDto>>> {
     Ok(Json(
-        service::list_messages(&state, auth.user_id, peer_id, query.before_id, query.limit)
-            .await?,
+        service::list_messages(&state, auth.user_id, peer_id, query.before_id, query.limit).await?,
     ))
 }
 
